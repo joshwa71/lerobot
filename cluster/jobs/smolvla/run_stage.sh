@@ -54,8 +54,9 @@ seq_done() { [ "$(readlink "$RUNS/seq/checkpoints/last")" = "$seq_final" ] && [ 
 boundary_ready() {  # <checkpoint dir on /SAN>: the boundary checkpoint has been copied to /SAN in full
     # `last` there moves only once its target is complete (env.sh), and every earlier checkpoint was synced in full
     # before that, so the boundary is complete once `last` has reached it. Its own sequential_state.pt is not enough:
-    # rsync sends a directory's files before its subdirectories, so the file lands minutes before pretrained_model/
-    # (28 Nov 26: a triseed row loaded a checkpoint without its model.safetensors).
+    # rsync sends a directory's files before its subdirectories, so the file lands before pretrained_model/ (~40 s
+    # earlier for a 6.6 GB memory checkpoint; 28 Nov 26: a triseed row polled inside that window and loaded a
+    # checkpoint without its model.safetensors).
     local d=$1 l
     l=$(readlink "$(dirname "$d")/last" 2>/dev/null) || return 1
     [[ "$l" =~ ^[0-9]+$ ]] && [ "$((10#$l))" -ge "$((10#$(basename "$d")))" ] && [ -f "$d/sequential_state.pt" ]
@@ -236,13 +237,14 @@ triseed)
     # tasks 1..b, EVAL_ARGS episodes at seed SEED. chain.sh submits one job per EVAL_SEEDS entry, so a triangle is a
     # few long jobs, not one per row. A job may start while seq is still training: it evaluates the boundaries that
     # exist and polls for the next (every 10 min, giving up after TRI_WAIT_H hours; resubmit to carry on). Rows resume:
-    # tri/s<SEED>/b<row>.json, one directory per seed so the jobs never write the same files.
+    # tri/s<SEED>/b<row>.json, one directory per seed so the jobs never write the same files. TRI_ROWS (e.g. "16 20")
+    # limits it to those rows, for a run resumed from another run's boundary (its earlier rows are that run's).
     scratch_setup
     cd "$SCRATCH"
     scratch_hub_models "$VLM"
     scratch_outputs "$RUNS/tri/s$SEED"
     mkdir -p "$SCRATCH_OUT"
-    for b in $(seq 1 "$n_seq_tasks"); do
+    for b in ${TRI_ROWS:-$(seq 1 "$n_seq_tasks")}; do
         if [ -f "$SCRATCH_OUT/b$b.json" ]; then echo "== row $b seed $SEED already complete"; continue; fi
         ck=$RUNS/seq/checkpoints/$(printf '%06d' $((b * SEQ_STEPS_PER_TASK)))
         waited=0
