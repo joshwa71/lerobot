@@ -447,7 +447,7 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
 
 `cell_s2_ext20v6_rand1`, all 20 tasks trained.
 - **Evaluation:** in-run rollouts of the just-trained task (20 episodes, seed 1000), and the full retention triangle (210 cells, 25 episodes × 4 paired seeds each).
-- **Specialists:** LoRA rank 128 at LR 1e-3; 8 of 20 are in.
+- **Specialists:** one LoRA (rank 128, 5k steps) per task at LR 1e-3, each scored at 25 episodes × 2 seeds. The three that diverged were rerun at LR 3e-4.
 - **Analysis scripts** (`scripts/vla_analysis/`): `ext_triangle.py`, `ext_memory_stats.py`, `ext_bleed.py`, `ext_leak.py`.
 
 **Acquisition: passes.** The just-trained (diagonal) success does not fall with K.
@@ -457,15 +457,19 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
 - The in-run instrument agrees on average: 68.0 against the diagonal's 67.0. Per task it is noisy (up to ±23 points, e.g. task 3: 95 against 72).
 - No saturation shows at K ≤ 20, even with ω_K down to 0.47 and 30–39% of each table protected.
 
-**Specialists so far, against the diagonal:**
+**Against the specialists.** Tasks are in training order; the LR 1e-3 score of a diverged specialist is in brackets.
 
-| task | 26 | 59 | 23 | 9 | 2 | 5 | 57 | 11 |
-|---|---|---|---|---|---|---|---|---|
-| specialist (LR 1e-3) | 26 | 0 (diverged) | 92 | 16 | 60 | 48 (diverged) | 84 | 100 |
-| memory diagonal | 37 | 54 | 98 | 15 | 74 | 98 | 61 | 93 |
+| task | 26 | 59 | 23 | 9 | 2 | 5 | 18 | 43 | 47 | 22 | 57 | 25 | 19 | 10 | 3 | 11 | 29 | 37 | 15 | 35 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| specialist | 26 | 50 (0) | 92 | 16 | 60 | 94 (48) | 32 (0) | 52 | 96 | 38 | 84 | 98 | 64 | 58 | 98 | 100 | 14 | 100 | 66 | 100 |
+| memory diagonal | 37 | 54 | 98 | 15 | 74 | 98 | 30 | 58 | 97 | 48 | 61 | 99 | 56 | 52 | 72 | 93 | 30 | 97 | 74 | 97 |
+| memory final row | 6 | 27 | 70 | 0 | 1 | 83 | 4 | 0 | 67 | 55 | 38 | 94 | 37 | 26 | 1 | 69 | 10 | 77 | 63 | 97 |
 
-- The memory's diagonal is at or above the specialist on 6 of 8 tasks.
-- However, 3 of the first 7 LR 1e-3 specialists diverged (59, 5 and 18). For example, 59's loss went from 0.28 to 1.42 by 2k steps and 18's grad norm reached 39. The ceiling is therefore understated on those tasks. They are being rerun at LR 3e-4, the LR that trained 59 stably on the v6 panel.
+- **Right after training, the memory matches the per-task ceiling.** Its diagonal averages 67.0, against 66.9 for the specialists, and is at or above the specialist on 11 of the 20 tasks.
+- **The final row does not.** It averages 41.2, 25.6 points below the specialists, and beats the specialist only on task 22.
+- **LR 1e-3 diverged on 3 of the 20 specialists** (59, 5 and 18). For example, 59's loss went from 0.28 to 1.42 by 2k steps and 18's grad norm reached 39.
+  - At LR 3e-4 all three trained cleanly (final loss 0.07–0.08) and scored 50, 94 and 32, against 0, 48 and 0.
+  - The other 17 trained cleanly at LR 1e-3.
 
 **Retention: fails** the pre-registered read (within ~5 points).
 - Final row: the earlier tasks score 38.3, against 65.4 just after training, a loss of 27.1 points. Per seed the loss is 23.6–29.1.
