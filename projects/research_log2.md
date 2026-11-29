@@ -443,6 +443,59 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
   The K at which acquisition starts to fall, set against ω_K and the protected fraction there, is the first estimate of the detector threshold.
 - **Task order.** A single random order cannot separate the effect of K from that of particular tasks. The scenes share fixtures, so related tasks are scattered through the sequence. A grouped order is the planned second run.
 
+### Entry 5 addendum (29 Nov 26): results of the 20-task run
+
+`cell_s2_ext20v6_rand1`, all 20 tasks trained.
+- **Evaluation:** in-run rollouts of the just-trained task (20 episodes, seed 1000), and the full retention triangle (210 cells, 25 episodes × 4 paired seeds each).
+- **Specialists:** LoRA rank 128 at LR 1e-3; 8 of 20 are in.
+- **Analysis scripts** (`scripts/vla_analysis/`): `ext_triangle.py`, `ext_memory_stats.py`, `ext_bleed.py`, `ext_leak.py`.
+
+**Acquisition: passes.** The just-trained (diagonal) success does not fall with K.
+- The diagonal mean is 67.0 over the 20 tasks: 60.9 for the first ten, 73.1 for the last ten.
+- Just-trained MSE is flat: 0.1076 for the first ten, 0.1001 for the last ten.
+- The ten-task diagonal of 86.5 was on libero_10's tasks, so the specialists are the fair ceiling here.
+- The in-run instrument agrees on average: 68.0 against the diagonal's 67.0. Per task it is noisy (up to ±23 points, e.g. task 3: 95 against 72).
+- No saturation shows at K ≤ 20, even with ω_K down to 0.47 and 30–39% of each table protected.
+
+**Specialists so far, against the diagonal:**
+
+| task | 26 | 59 | 23 | 9 | 2 | 5 | 57 | 11 |
+|---|---|---|---|---|---|---|---|---|
+| specialist (LR 1e-3) | 26 | 0 (diverged) | 92 | 16 | 60 | 48 (diverged) | 84 | 100 |
+| memory diagonal | 37 | 54 | 98 | 15 | 74 | 98 | 61 | 93 |
+
+- The memory's diagonal is at or above the specialist on 6 of 8 tasks.
+- However, 3 of the first 7 LR 1e-3 specialists diverged (59, 5 and 18). For example, 59's loss went from 0.28 to 1.42 by 2k steps and 18's grad norm reached 39. The ceiling is therefore understated on those tasks. They are being rerun at LR 3e-4, the LR that trained 59 stably on the v6 panel.
+
+**Retention: fails** the pre-registered read (within ~5 points).
+- Final row: the earlier tasks score 38.3, against 65.4 just after training, a loss of 27.1 points. Per seed the loss is 23.6–29.1.
+- At K = 10 (row 10) the loss was already 8.9 (libero_10: ~5).
+- Worst tasks, diagonal → row 20: task 2: 74 → 1; task 3: 72 → 1; task 43: 58 → 0; task 26: 37 → 6; task 23: 98 → 70; task 47: 97 → 67.
+- Tasks that held: task 25: 99 → 94; task 22: 48 → 55; task 5: 98 → 83.
+- Loss drift (own-task MSE, just-trained → final): mean +41.7%, median +36.7%, +2.4 points per task trained after. pi05's ten-task mean was +28.5%; the tasks here with 1–9 tasks after them average ~+26%.
+- Success loss does not grow steadily with the number of tasks trained after. Grouped by 1–5, 6–10, 11–15 and 16–20 tasks after, the mean changes are −29, −13, −40 and −25. Particular later tasks do the damage.
+
+**Protection statistics.** These are computed per value table, because shared sites (V5+V7, V9+V11, E4+E6, E8+E10) have one store; this reproduces the run's u = 1 store exactly.
+- A task's core is 2.6% of a table on average.
+- Pairwise overlap is m = 0.046, against pi05's 0.024.
+- ω_K (the share of task K's reads outside every earlier core) is 0.91 at K = 3, 0.69 at K = 10 and 0.47 at K = 20. That is slightly above the independence prediction (1 − m)^(K−1) of 0.66 and 0.41, because the cores also overlap one another.
+- The protected fraction while task K trains is 18% (VLM) / 25% (expert) at K = 10, and 30% / 39% at K = 20.
+- As pre-registered, the protected fraction rises and ω_K falls. Acquisition has not fallen yet, so this run gives no detector threshold.
+
+**Where the forgetting goes.** Only the memory values train (1.51B parameters), so all of it comes through value writes.
+1. **The protection leak.** In rank mode the update set is always the top 3072 read slots per site. When a batch reads fewer unprotected slots than that, protected (u = 1) slots fill the rest and are written at full rate.
+   - The leak is 0 for tasks 2–8. From task 9 on it is 2.5–14.3% of the update events of the six one-step tasks (47, 25, 11, 37, 15, 35), whose batches read narrowly, and 0% for every other task.
+   - Over the run it is 2.8% of all update events.
+   - Rows of leaking tasks cost the earlier tasks −3.7 points per row, against −2.3 for the others (r = −0.40 over 19 rows).
+   - The largest single drop: task 3 (bbq sauce into the bottom drawer) fell 72 → 10 in the row of task 11 (tomato sauce into the middle drawer), whose leak was 11%.
+   - Entry 6 tests whether the leak causes these drops.
+2. **The unprotected tail.** Only each task's core-50 slots (half its read mass) are protected. The other half takes later tasks' writes.
+   - This is the −2.3 per row of the non-leaking rows.
+   - Task 2's decay from 74 to 0 over eleven rows has no single large write behind it: by bleed, its biggest drops rank 9th and 14th of 15 among its later tasks.
+- **Conflict, not overlap.** Write bleed (the share of a task's reads on slots a later task updated) barely predicts the drops (r = −0.18); what matters is whether the writes conflict. Task 22 (cookies into the middle drawer) took the run's largest bleed, from task 11 (also the middle drawer; 0.096), and gained 6 points.
+
+**Task order.** The sharpest drops came from related pairs: the same fixture with a different target (tasks 3 and 11, the drawers). The scattered random order spreads such pairs through the sequence, and a grouped order would bring them together.
+
 ## Entry 6 - 29 Nov 26 (the 20-task run continued from task 15 with the protection leak closed)
 
 **Why.** In `cell_s2_ext20v6_rand1` (Entry 5; results to follow there) the earlier tasks lost ~20 points by row 17, against a pre-registered ~5. The protection rule leaks:
