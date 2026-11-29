@@ -442,3 +442,20 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
   - ω_K, the share of task K's read mass outside every earlier core, falls roughly as (1 − overlap)^(K−1).
   The K at which acquisition starts to fall, set against ω_K and the protected fraction there, is the first estimate of the detector threshold.
 - **Task order.** A single random order cannot separate the effect of K from that of particular tasks. The scenes share fixtures, so related tasks are scattered through the sequence. A grouped order is the planned second run.
+
+## Entry 6 - 29 Nov 26 (the 20-task run continued from task 15 with the protection leak closed)
+
+**Why.** In `cell_s2_ext20v6_rand1` (Entry 5; results to follow there) the earlier tasks lost ~20 points by row 17, against a pre-registered ~5. The protection rule leaks:
+- In rank mode the update set is the top `tfidf_top_t` = 3072 read slots per site, ranked by TF-IDF × (1 − u)^4. When a batch reads fewer than 3072 slots outside the prior cores, protected slots (u = 1, score 0) fill the rest of the set and are written at full rate (known since E42).
+- The leak was 0 for tasks 2–8. From task 9 on it took 2.5–14% of the update events of the six one-step tasks (47, 25, 11, 37, 15, 35), whose batches read narrowly, and 0% of every other task's.
+- The rows of the leaking tasks cost the earlier tasks most: −4.4 points per row on average, against −2.3 for the others (r = −0.52 between leak share and the row's mean change, 18 rows). Task 3 (bbq sauce into the bottom drawer) fell 72 → 10 in the row where task 11 (tomato sauce into the middle drawer) trained with an 11% leak.
+
+**Run `cell_s2_ext20v6_rand1_hv15`.** The original run's boundary-15 state (checkpoint, protection store, IDF), continued with tasks 16–20 (11, 29, 37, 15, 35) and one change:
+- `--protect_hard_u=1.0`: u = 1 slots are removed from candidacy, so a narrow batch's update set shrinks instead of filling with protected slots. Everything else is unchanged.
+- Locally (CPU, 3 steps per task) the resumed tasks put 0 update events on u = 1 slots, against 10.96% for task 11 in the original.
+- **Evaluation:** the in-run current-task rollouts (20 episodes, seed 1000) and loss matrix, as in the original; triangle rows 16 and 20 at 25 episodes × 4 seeds (`TRI_ROWS`), against the original's same rows.
+
+**Pre-registered reads.**
+- **Leak causal for the collapses.** Task 3 at row 16 stays near its row-15 value (72; original 10). The four leaking tasks' rows cost the earlier tasks no more than the non-leaking rows (original −2.3 per row).
+- **Cost to acquisition.** A shrunken update set could slow the narrow tasks. If the veto is cheap, tasks 11, 37, 15 and 35 finish within ~10 points of the original's diagonal (93, 96, 84, and its in-run 100 for task 35).
+- **Net.** Row 20's mean over tasks 1–19 is above the original's. If it is not, the leak was not the main channel and the unprotected tail (the ~−2.3 per row that remains) is.
