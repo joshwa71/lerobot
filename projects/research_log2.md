@@ -531,3 +531,47 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
   - **Tail causal.** Task 3 at row 16 stays near its row-15 value (72).
   - **Capacity.** The five new tasks' in-run and diagonal success within ~10 points of the original's (in-run 80, 25, 100, 85, 100). A larger fall means three-quarters of the table locked starves new tasks. Since the vetoed share at K = 60 would approach 1, protection alone would then not reach 60 tasks at this table size.
   - **Net.** Row 20's mean over tasks 1–19 above both the original's (38.3) and the first arm's.
+
+### Entry 6 addendum (30 Nov 26): first-arm results
+
+`cell_s2_ext20v6_rand1_hv15` (veto at u = 1), tasks 16–20 retrained from the original's boundary 15. Rows 16 and 20 are scored at 25 episodes × 4 paired seeds; all three runs share row 15. Script: `scripts/vla_analysis/ext_veto.py` (veto scan and write exposure).
+
+**The leak is closed.** u = 1 slots take 0.00% of the update events of all five tasks (`ext_leak.py`; original: 11% for task 11).
+
+**Retention is unchanged.**
+
+| | original | veto at u = 1 |
+|---|---|---|
+| Tasks 1–15, change from row 15 to row 16 (task 11 trained) | −7.3 | −7.1 |
+| Task 3 at row 16 (72 at row 15) | 10 | 21 |
+| Tasks 1–15, change from row 16 to row 20 | −6.9 | −9.4 |
+| Row 20, mean over tasks 1–19 | 38.3 | 38.8 |
+
+- Per seed, row 20's prior mean differs from the original's by −4.0 to +3.8.
+- Task 3 still collapses (72 → 21).
+- Damage moves rather than shrinks. Task 22 (cookies into the middle drawer) ends at 25 against 55 in the original, while tasks 11, 29 and 37 end higher (82, 21, 93 against 69, 10, 77).
+
+**Acquisition is unaffected.**
+- Just-trained success: task 11 at row 16, 91 against 93; task 35 at row 20, 92 against 97.
+- In-run rollouts (20 episodes): 85, 50, 95, 65, 100 against 80, 25, 100, 85, 100.
+- Just-trained MSE is within +0.0044 of the original's on all five tasks.
+
+**Why the veto did not save task 3: the tail.** Task 3's read mass on slots that task 11 updated, by task 3's own usefulness band (core: u = 1; mid: 0.25 ≤ u < 1; tail: u < 0.25):
+
+| | core | mid | tail | total |
+|---|---|---|---|---|
+| original | 5.8% | 6.0% | 5.7% | 17.4% |
+| veto at u = 1 | 0 | 4.6% | 4.9% | 9.5% |
+
+- The veto took task 11's writes off task 3's core, but they still reached 9.5% of its reads through the unprotected half of its read mass.
+
+**The loss matrix does not see the collapse.**
+- In the original, task 3's MSE rose only from 0.112 just after training to 0.119 at boundary 16, while its success fell from 72 to 10.
+- The mean drift of the earlier tasks at boundary 20 is +37.5%, against +41.7% in the original.
+
+**Against the pre-registered reads.**
+1. **Leak causal for the collapses: fails.** Task 3 at row 16 is 21, not near 72. Task 11's row costs the earlier tasks as much as in the original (−7.1 against −7.3), not the −2.3 of the non-leaking rows.
+2. **Cost to acquisition: passes.** Every new task is within ~10 points of the original's success, except task 15's in-run score (65 against 85). That score is a single 20-episode measurement, and at row 20 task 15 scores 66 against 63.
+3. **Net: fails.** Row 20 is 38.8 against 38.3, within seed noise.
+
+**Reading.** Closing the leak is hygiene: it removes core writes at no cost to acquisition, and the veto stays on. It is not the channel. A conflicting later task collapses an earlier one through the earlier task's unprotected tail, as the second arm (veto at u ≥ 0.25) tests.
