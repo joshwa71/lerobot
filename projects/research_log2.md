@@ -601,7 +601,8 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
 - The veto halves task 11's damage (row 16), but the earlier tasks lose more than in the original over tasks 17–20.
 - Small exposures still do large damage.
   - Task 3 lost 29 points at row 16 to writes reaching 2.4% of its reads.
-  - Task 22 fell from 37 to 24 although each of tasks 29–35 wrote on only 2.0–2.5% of its reads. In the original, task 22 ranged 37–55 over rows 10–20.
+  - Task 22 fell from 37 to 24 although each of the five new tasks wrote on only 1.7–3.1% of its reads. In the original, task 22 ranged 37–55 over rows 10–20.
+  - In the original, task 11 (the same middle drawer) wrote on 28.6% of task 22's reads, and task 22 rose (37 → 43 at row 16, 55 at row 20). Those writes likely helped it, and the veto removes them along with the harmful ones (Entry 5: conflict, not overlap).
 
 **Acquisition: success holds, loss does not.**
 - In-run rollouts (20 episodes): 85, 25, 100, 80, 90 against 80, 25, 100, 85, 100 in the original.
