@@ -516,3 +516,18 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
 - **Leak causal for the collapses.** Task 3 at row 16 stays near its row-15 value (72; original 10). The four leaking tasks' rows cost the earlier tasks no more than the non-leaking rows (original −2.3 per row).
 - **Cost to acquisition.** A shrunken update set could slow the narrow tasks. If the veto is cheap, tasks 11, 37, 15 and 35 finish within ~10 points of the original's diagonal (93, 96, 84, and its in-run 100 for task 35).
 - **Net.** Row 20's mean over tasks 1–19 is above the original's. If it is not, the leak was not the main channel and the unprotected tail (the ~−2.3 per row that remains) is.
+
+*Second arm (30 Nov 26): veto at u ≥ 0.25.*
+- **Why.** The first arm's leak was 0 for all five tasks, yet on the first two seeds of row 16 task 3 still fell to 16 and 20 (original 8 and 8).
+  - Task 11's writes no longer touched task 3's core (5.8% of task 3's read mass in the original, now 0).
+  - They still reached 9.5% of task 3's read mass, all in its unprotected tail (original 11.6%).
+  - So a conflicting later task can collapse an earlier one through the tail alone. (Full first-arm results to follow.)
+- **Run `cell_s2_ext20v6_rand1_hv15t25`.** The first arm with `--protect_hard_u=0.25`.
+  - With corefrac usefulness this vetoes every slot an earlier task read at least a quarter as often as its core-50 boundary: 81% of a task's read mass, against 51% for the core-50.
+  - It would leave 2.2% of task 3's read mass under task 11's writes (9.6% at u = 1).
+  - The cost: 71% of each value table is vetoed while task 16 trains and 76% by task 20 (31% and 35% at u = 1).
+  - Evaluation as the first arm: in-run rollouts, loss matrix, triangle rows 16 and 20 at 25 episodes × 4 seeds.
+- **Pre-registered reads.**
+  - **Tail causal.** Task 3 at row 16 stays near its row-15 value (72).
+  - **Capacity.** The five new tasks' in-run and diagonal success within ~10 points of the original's (in-run 80, 25, 100, 85, 100). A larger fall means three-quarters of the table locked starves new tasks. Since the vetoed share at K = 60 would approach 1, protection alone would then not reach 60 tasks at this table size.
+  - **Net.** Row 20's mean over tasks 1–19 above both the original's (38.3) and the first arm's.
