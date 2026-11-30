@@ -575,3 +575,46 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
 3. **Net: fails.** Row 20 is 38.8 against 38.3, within seed noise.
 
 **Reading.** Closing the leak is hygiene: it removes core writes at no cost to acquisition, and the veto stays on. It is not the channel. A conflicting later task collapses an earlier one through the earlier task's unprotected tail, as the second arm (veto at u ≥ 0.25) tests.
+
+### Entry 6 addendum (30 Nov 26): second-arm results
+
+`cell_s2_ext20v6_rand1_hv15t25` (veto at u ≥ 0.25), tasks 16–20 retrained from the original's boundary 15. Rows 16 and 20 are scored at 25 episodes × 4 paired seeds; all three runs share row 15.
+
+**What the veto did.**
+- u = 1 slots take 0.00% of the update events of all five tasks.
+- Task 11's writes reach 2.4% of task 3's read mass, all in its tail (original 17.4%, first arm 9.5%; band split as in the first-arm addendum).
+- Task 11 updates 7,375 slots per site, against 15,867 in the original.
+- By the veto scan, 71% of each value table is vetoed while task 16 trains and 76% while task 20 trains.
+
+**Retention: a little better, mostly within noise.** Mean over tasks 1–15 unless stated.
+
+| | original | veto at u = 1 | veto at u ≥ 0.25 |
+|---|---|---|---|
+| Change from row 15 to row 16 (task 11 trained) | −7.3 | −7.1 | −3.5 |
+| Change from row 16 to row 20 | −6.9 | −9.4 | −9.1 |
+| Change from row 15 to row 20 | −14.2 | −16.5 | −12.6 |
+| Task 3 at row 16 / row 20 (72 at row 15) | 10 / 1 | 21 / 5 | 43 / 27 |
+| Task 22 at row 20 (37 at row 15) | 55 | 25 | 24 |
+| Row 20, mean over tasks 1–19 | 38.3 | 38.8 | 40.1 |
+
+- Row 20's mean over tasks 1–19 differs from the original's by −0.8 to +4.6 per seed.
+- The veto halves task 11's damage (row 16), but the earlier tasks lose more than in the original over tasks 17–20.
+- Small exposures still do large damage.
+  - Task 3 lost 29 points at row 16 to writes reaching 2.4% of its reads.
+  - Task 22 fell from 37 to 24 although each of tasks 29–35 wrote on only 2.0–2.5% of its reads. In the original, task 22 ranged 37–55 over rows 10–20.
+
+**Acquisition: success holds, loss does not.**
+- In-run rollouts (20 episodes): 85, 25, 100, 80, 90 against 80, 25, 100, 85, 100 in the original.
+- Just-trained success: task 11 at row 16, 84 against 93; task 35 at row 20, 97 against 97.
+- Just-trained MSE is higher on all five tasks: mean 0.121 against 0.089 (+36%), by 0.024–0.041 per task.
+- The mean drift of the earlier tasks at boundary 20 is +30.1%, against +41.7% in the original and +37.5% in the first arm.
+
+**Against the pre-registered reads.**
+1. **Tail causal: fails as stated, holds in direction.** Task 3 at row 16 is 43, not near 72. Across the three runs, its exposure to task 11's writes (17.4%, 9.5%, 2.4%) orders its row-16 success (10, 21, 43).
+2. **Capacity: passes on success, not on loss.** All five in-run scores are within ~10 points of the original's. Each task ends training at a loss about a third higher, a cost that success does not yet show at the 5,000-step budget.
+3. **Net: passes nominally.** Row 20 is 40.1, above both 38.3 and 38.8, but the margin over the original (+1.8) is within seed noise.
+
+**Reading.**
+- Vetoing three-quarters of each table barely improves retention: over tasks 16–20 the earlier tasks lose 12.6 points against 14.2.
+- The share of an earlier task's reads that later writes reach does not account for the damage on its own. A likely reason is not yet measured: with half as many slots in the update set, each written slot moves further.
+- Protection alone will not carry the sequence to 60 tasks at this table size. By K = 20 it already locks three-quarters of each table and raises every new task's loss, for a gain within noise.
