@@ -52,8 +52,9 @@ def boundary(r):
 
 def value_tables(mem, mods):
     """Sites grouped by value table: sites with identical protection stores share a table."""
-    store = torch.load(os.path.join(mem, "state", "sequential_state_latest.pt"), map_location="cpu",
-                       weights_only=False)["protect_usefulness"]
+    store = torch.load(
+        os.path.join(mem, "state", "sequential_state_latest.pt"), map_location="cpu", weights_only=False
+    )["protect_usefulness"]
     store = {m: v.numpy() for m, v in store.items()}
     tables = []
     for m in mods:
@@ -74,16 +75,27 @@ def scan(a):
     table_of = {m: i for i, tb in enumerate(tables) for m in tb}
     ta, tb_ = (int(x) for x in a.pair.split(",")) if a.pair else (None, None)
     ks = [int(k) for k in a.ks.split(",")]
-    print(f"| tau | covered | locked at K = {' / '.join(map(str, ks))} |"
-          + (f" task {ta}'s reads on task {tb_}'s writes left writable |" if ta is not None else ""))
+    print(
+        f"| tau | covered | locked at K = {' / '.join(map(str, ks))} |"
+        + (f" task {ta}'s reads on task {tb_}'s writes left writable |" if ta is not None else "")
+    )
     print("|---|---|---|" + ("---|" if ta is not None else ""))
     for tau in (float(x) for x in a.taus.split(",")):
-        veto = {t: [np.logical_or.reduce([data[t][0][m] >= tau * boundary(data[t][0][m]) for m in tb])
-                    for tb in tables] for t in order}
-        cov = np.mean([np.mean([data[t][0][m][veto[t][table_of[m]]].sum() / data[t][0][m].sum() for m in mods])
-                       for t in order])
+        veto = {
+            t: [
+                np.logical_or.reduce([data[t][0][m] >= tau * boundary(data[t][0][m]) for m in tb])
+                for tb in tables
+            ]
+            for t in order
+        }
+        cov = np.mean(
+            [
+                np.mean([data[t][0][m][veto[t][table_of[m]]].sum() / data[t][0][m].sum() for m in mods])
+                for t in order
+            ]
+        )
 
-        def union(k):  # veto sets of the first k tasks, per table
+        def union(k, veto=veto):  # veto sets of the first k tasks, per table
             return [np.logical_or.reduce([veto[order[i]][ti] for i in range(k)]) for ti in range(len(tables))]
 
         locked = [np.mean([x.mean() for x in union(K - 1)]) for K in ks]
@@ -99,9 +111,11 @@ def scan(a):
 def exposure(a):
     ta, tb_ = (int(x) for x in a.pair.split(","))
     ra, _ = load(a.reads, ta, a.n_slots)
-    print(f"Task {ta}'s read mass on slots task {tb_} updated, by task {ta}'s band (core u = 1 / mid {a.tau} <= u < 1 / "
-          f"tail u < {a.tau}); mean over sites")
-    print("| run | core | mid | tail | total | slots task %d updated per site |" % tb_)
+    print(
+        f"Task {ta}'s read mass on slots task {tb_} updated, by task {ta}'s band (core u = 1 / mid {a.tau} <= u < 1 / "
+        f"tail u < {a.tau}); mean over sites"
+    )
+    print(f"| run | core | mid | tail | total | slots task {tb_} updated per site |")
     print("|---|---|---|---|---|---|")
     for spec in a.runs:
         name, mem = spec.split("=", 1)
