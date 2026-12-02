@@ -1,6 +1,6 @@
 # Research Log 2 - VLA Memory on SmolVLA
 
-## Executive summary (state at 18 Nov 26)
+## Executive summary (state at 2 Dec 26)
 
 **Problem.** Learn new tasks one after another without forgetting earlier ones: frozen backbone, no task identity at inference, no replay, no per-task parameters.
 
@@ -51,6 +51,21 @@
 - **Naive sequential LoRA r128** (five tasks): every earlier task is at 0 from block 2; final row 10.6, against 81.0 for the memory's five-task run.
 - **Against pi05's shape.** As on pi05, sequential memory sits far above naive training and close to the specialists. Unlike pi05, the specialists do not rise with rank, and the two joint-training rows sit below both the specialists and the memory (on pi05 they were the top two rows).
 - **Replicate.** The ten-task run repeats the five-task run's first five blocks to within ~3 points per cell.
+
+**Twenty new tasks** (Entries 5–6). The same SmolVLA setup on the first 20 of the 60 libero_ext tasks in a random order (`cell_s2_ext20v6_rand1`; 25 episodes × 4 paired seeds).
+- **Acquisition matches the specialists.** Just-trained success averages 67.0 (per-task LoRA r128 specialists: 66.9) and does not fall with the number of tasks, with 30–39% of each table protected while task 20 trains.
+- **Retention does not hold.** The earlier tasks fall from 65.4 just after training to 38.3 after all 20 (libero_10, ten tasks: −5). The sharpest drops come from related tasks (same fixture, different target).
+- **The loss matrix under-reports it.** Task 3's success fell 72 → 10 when task 11 trained, while its loss rose only from 0.112 to 0.119. Mean loss drift +41.7%.
+- **Two write-protection changes, applied to tasks 16–20 only** (Entry 6). Change in the first 15 tasks over those five:
+
+  | | Original | Hard veto at u = 1 (leak closed) | Hard veto at u ≥ 0.25 |
+  |---|---|---|---|
+  | Tasks 1–15, row 15 → row 20 | −14.2 | −16.5 | −12.6 |
+  | Row 20, mean over tasks 1–19 | 38.3 | 38.8 | 40.1 |
+  | New tasks' just-trained loss | 0.089 | 0.092 | 0.121 |
+  | Table vetoed while task 20 trains | — | 35% | 76% |
+
+  Closing the leak costs the new tasks little and does not reduce forgetting. The wider veto changes retention within seed noise and raises the new tasks' loss by 36%. Each arm is one training run.
 
 The SmolVLA prototype (E0–E17) used the earlier joint protocol on four tasks (best 57.5%, not comparable). History: `research_log.md`, summarised in `summary_research_log.md`.
 
@@ -479,6 +494,31 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
 - Loss drift (own-task MSE, just-trained → final): mean +41.7%, median +36.7%, +2.4 points per task trained after. pi05's ten-task mean was +28.5%; the tasks here with 1–9 tasks after them average ~+26%.
 - Success loss does not grow steadily with the number of tasks trained after. Grouped by 1–5, 6–10, 11–15 and 16–20 tasks after, the mean changes are −29, −13, −40 and −25. Particular later tasks do the damage.
 
+**Retention triangle** (25 episodes × 4 paired seeds per cell; columns are tasks in training order; bold = just trained; last column = mean over earlier tasks):
+
+| After task | 26 | 59 | 23 | 9 | 2 | 5 | 18 | 43 | 47 | 22 | 57 | 25 | 19 | 10 | 3 | 11 | 29 | 37 | 15 | 35 | Earlier |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | **37** |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | — |
+| 2 | 32 | **54** |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | 32.0 |
+| 3 | 29 | 42 | **98** |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | 35.5 |
+| 4 | 34 | 41 | 92 | **15** |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | 55.7 |
+| 5 | 30 | 45 | 96 | 5 | **74** |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | 44.0 |
+| 6 | 33 | 43 | 96 | 5 | 69 | **98** |  |  |  |  |  |  |  |  |  |  |  |  |  |  | 49.2 |
+| 7 | 33 | 43 | 98 | 5 | 66 | 97 | **30** |  |  |  |  |  |  |  |  |  |  |  |  |  | 57.0 |
+| 8 | 25 | 39 | 94 | 7 | 48 | 96 | 34 | **58** |  |  |  |  |  |  |  |  |  |  |  |  | 49.0 |
+| 9 | 36 | 47 | 98 | 7 | 38 | 94 | 22 | 58 | **97** |  |  |  |  |  |  |  |  |  |  |  | 50.0 |
+| 10 | 35 | 36 | 100 | 6 | 39 | 95 | 20 | 59 | 91 | **48** |  |  |  |  |  |  |  |  |  |  | 53.4 |
+| 11 | 14 | 36 | 97 | 4 | 22 | 95 | 18 | 62 | 84 | 53 | **61** |  |  |  |  |  |  |  |  |  | 48.5 |
+| 12 | 25 | 35 | 97 | 3 | 13 | 97 | 13 | 48 | 82 | 41 | 55 | **99** |  |  |  |  |  |  |  |  | 46.3 |
+| 13 | 26 | 31 | 94 | 1 | 8 | 97 | 12 | 48 | 82 | 47 | 75 | 97 | **56** |  |  |  |  |  |  |  | 51.5 |
+| 14 | 27 | 38 | 95 | 5 | 6 | 95 | 5 | 48 | 88 | 38 | 59 | 98 | 53 | **52** |  |  |  |  |  |  | 50.4 |
+| 15 | 24 | 34 | 90 | 0 | 3 | 95 | 2 | 38 | 87 | 37 | 48 | 97 | 41 | 54 | **72** |  |  |  |  |  | 46.4 |
+| 16 | 30 | 21 | 88 | 0 | 0 | 82 | 7 | 39 | 69 | 43 | 47 | 92 | 41 | 44 | 10 | **93** |  |  |  |  | 40.9 |
+| 17 | 22 | 28 | 85 | 0 | 1 | 84 | 6 | 29 | 87 | 52 | 48 | 98 | 46 | 44 | 11 | 87 | **30** |  |  |  | 45.5 |
+| 18 | 21 | 21 | 81 | 0 | 3 | 79 | 6 | 11 | 84 | 43 | 34 | 95 | 40 | 34 | 2 | 89 | 16 | **97** |  |  | 38.8 |
+| 19 | 10 | 22 | 70 | 0 | 2 | 71 | 3 | 12 | 75 | 48 | 38 | 94 | 45 | 35 | 0 | 77 | 17 | 94 | **74** |  | 39.6 |
+| 20 | 6 | 27 | 70 | 0 | 1 | 83 | 4 | 0 | 67 | 55 | 38 | 94 | 37 | 26 | 1 | 69 | 10 | 77 | 63 | **97** | 38.3 |
+
 **Protection statistics.** These are computed per value table, because shared sites (V5+V7, V9+V11, E4+E6, E8+E10) have one store; this reproduces the run's u = 1 store exactly.
 - A task's core is 2.6% of a table on average.
 - Pairwise overlap is m = 0.046, against pi05's 0.024.
@@ -598,6 +638,16 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
 | Row 20, mean over tasks 1–19 | 38.3 | 38.8 | 40.1 |
 
 - Row 20's mean over tasks 1–19 differs from the original's by −0.8 to +4.6 per seed.
+
+Rows 16 and 20 of both arms (the original's are in Entry 5's triangle; bold = just trained; last column = mean over earlier tasks):
+
+| Veto, after task | 26 | 59 | 23 | 9 | 2 | 5 | 18 | 43 | 47 | 22 | 57 | 25 | 19 | 10 | 3 | 11 | 29 | 37 | 15 | 35 | Earlier |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| u = 1, 16 | 20 | 26 | 90 | 0 | 0 | 85 | 4 | 40 | 75 | 34 | 46 | 94 | 37 | 44 | 21 | **91** |  |  |  |  | 41.1 |
+| u = 1, 20 | 13 | 21 | 80 | 0 | 3 | 82 | 6 | 5 | 59 | 25 | 33 | 94 | 30 | 19 | 5 | 82 | 21 | 93 | 66 | **92** | 38.8 |
+| u ≥ 0.25, 16 | 33 | 27 | 87 | 0 | 1 | 87 | 4 | 30 | 82 | 39 | 44 | 96 | 44 | 53 | 43 | **84** |  |  |  |  | 44.7 |
+| u ≥ 0.25, 20 | 13 | 20 | 78 | 0 | 1 | 89 | 5 | 14 | 67 | 24 | 36 | 91 | 34 | 34 | 27 | 67 | 11 | 96 | 54 | **97** | 40.1 |
+
 - The veto halves task 11's damage (row 16), but the earlier tasks lose more than in the original over tasks 17–20.
 - Small exposures still do large damage.
   - Task 3 lost 29 points at row 16 to writes reaching 2.4% of its reads.
