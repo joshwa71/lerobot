@@ -614,7 +614,7 @@ The loss eval costs ~27 s per seen task per boundary, ~14 h over the run on top 
 2. **Cost to acquisition: passes.** Every new task is within ~10 points of the original's success, except task 15's in-run score (65 against 85). That score is a single 20-episode measurement, and at row 20 task 15 scores 66 against 63.
 3. **Net: fails.** Row 20 is 38.8 against 38.3, within seed noise.
 
-**Reading.** Closing the leak is hygiene: it removes core writes at no cost to acquisition, and the veto stays on. It is not the channel. A conflicting later task collapses an earlier one through the earlier task's unprotected tail, as the second arm (veto at u ≥ 0.25) tests.
+**Reading.** Closing the leak is hygiene: it removes core writes at no cost to acquisition, and the veto stays on. It is not the channel for task 3. *(Correction, 2 Dec 26: for task 37 the leak is the cause; see the next addendum.)* A conflicting later task collapses an earlier one through the earlier task's unprotected tail, as the second arm (veto at u ≥ 0.25) tests.
 
 ### Entry 6 addendum (30 Nov 26): second-arm results
 
@@ -667,5 +667,68 @@ Rows 16 and 20 of both arms (the original's are in Entry 5's triangle; bold = ju
 
 **Reading.**
 - Vetoing three-quarters of each table barely improves retention: over tasks 16–20 the earlier tasks lose 12.6 points against 14.2.
-- The share of an earlier task's reads that later writes reach does not account for the damage on its own. A likely reason is not yet measured: with half as many slots in the update set, each written slot moves further.
+- The share of an earlier task's reads that later writes reach does not account for the damage on its own. A likely reason is not yet measured: with half as many slots in the update set, each written slot moves further. *(Measured 2 Dec 26: in absolute terms arm 2's moved slots moved 1.8–2.6× as far in the VLM tables and 1.2–1.3× in the expert ones; total movement per VLM table was about equal to the original's, so the same movement was concentrated on fewer slots.)*
 - Protection alone will not carry the sequence to 60 tasks at this table size. By K = 20 it already locks three-quarters of each table and raises every new task's loss, for a gain within noise.
+
+### Entry 6 addendum (2 Dec 26): diagnostics, and memory values swapped between boundary checkpoints
+
+**Why.** Neither arm explained the collapses. The pi05 diagnostics were run on the 20-task run (routing geometry, write exposure, slot displacement, chunk error and jitter on demo states, off-trail rollout states), and then memory values were swapped between adjacent boundary checkpoints to locate the damage.
+
+**Scripts** (`scripts/vla_analysis/`): `ext_value_swap.py`, `ext_swap_report.py`, `ext_action_probe.py`, `ext_displacement.py`.
+
+**Rollouts in this addendum** ran on the desk PC, 10 actions per chunk, with the object layout pinned to the episode number. This matters because `LiberoEnv` resets itself when an episode succeeds, which advances its layout counter. So the cluster triangle's "paired" seeds do not see the same layouts across checkpoints after the first success. Success rates are unaffected; episode-level pairing is not reliable.
+
+**1. Routing and exposure do not explain it.**
+- Read overlap (weighted IoU) between tasks is 0.057 on libero_10 (ten tasks), 0.061 on the first ten new tasks and 0.057 on all 20.
+- Share of an earlier task's reads on slots a later task wrote: 23.7% (libero_10), 29.6% (first ten), 43.2% (all 20). Across the 19 earlier tasks it predicts loss drift (r = 0.73) but not success change (−0.17). Loss drift does not predict success change (−0.06).
+- Success loss splits by task type, not by exposure or drift:
+
+  | Type | n | Just trained | Final | Relative loss | Loss drift |
+  |---|---|---|---|---|---|
+  | One-step | 8 | 88.0 | 72.2 | −16% | +46.7% |
+  | Two-step | 11 | 49.0 | 13.6 | −73% | +38.1% |
+
+- Mean one-row success change over the 190 (earlier, later) pairs, by victim type and whether the later task is one of the six that leaked core writes (47, 25, 11, 37, 15, 35):
+
+  | Victim | Non-leaking writer | Leaking writer |
+  |---|---|---|
+  | One-step | +0.1 (se 0.9, n = 35) | −4.0 (1.2, n = 32) |
+  | Two-step | −2.5 (0.8, n = 67) | −3.9 (1.4, n = 56) |
+
+**2. Demo states barely show task 3's collapse (72 → 10 at row 16, after task 11).**
+- Chunk error on random demo frames (executed 10 actions): 0.072 → 0.076 for task 3, a few percent like the tasks that did not collapse. Jittered states and images: same.
+- Read-mass-weighted slot movement for task 3: 8.8% over all its reads (original), 5.0% and 1.6% in the arms; the other nine tasks checked moved 6–13%, so task 3 is unremarkable. pi05's collapses were tied to 44–55% core drift; here core movement is 6.2%, 0 and 0.
+- The damage is visible at the first frame of the episode. At frame 0 of task 3's demos the chunk error is 0.075 before task 11, 0.24 after, 0.136 in arm 2; at frames 5–160 it is within 0.03 of the before value. Random demo frames average this away.
+- On 25 rollout start states, the policy after task 11 differs from the one before by a mean squared action difference of 0.164 at the first policy call and 0.001–0.014 at later calls (arm 1: 0.159; arm 2: 0.048). Expert read mass on the slots task 11 wrote is 22% at that call and 12% from the fourth call on.
+- This first-move shift does not generalise: over the 15 earlier tasks its size does not predict the success change at row 16 (r = −0.56 with task 3, +0.33 without it), and for the pairs below the first-move shift is no larger than later steps'.
+- Failures after task 11 are missed first grasps: 18 of 25 rollouts missed it after, 3 of 25 before (of task 3's 22 pre-pinning failures, 16 missed).
+
+**3. Value swaps.** Success; the before and after policies are the boundaries either side of the writer; only memory values are swapped (25 episodes for task 3 ← 11, 100 for the others; tail and unread = read less than a quarter as often as the victim's core boundary, or never).
+
+  | | 3 ← 11 | 26 ← 57 | 37 ← 35 |
+  |---|---|---|---|
+  | Victim | two-step | two-step | one-step |
+  | Expert reads on slots the writer wrote (core / mid / tail) | 0 / 3.8 / 6.3% | 0 / 3.4 / 6.5% | 0.1 / 5.8 / 6.9% |
+  | VLM reads (core / mid / tail) | 12.7 / 8.6 / 4.9% | 0 / 2.7 / 5.0% | 25.3 / 16.8 / 8.2% |
+  | Before | 16/25 | 35 | 94 |
+  | After | 4/25 | 14 | 78 |
+  | After, expert values restored | 15/25 | 37 | 87 |
+  | After, VLM values restored | 4/25 | 20 | 90 |
+  | After, expert tail + unread restored | 13/25 | 37 | 90 |
+  | After, expert core + mid restored | 3/25 | 24 | 84 |
+  | After, VLM core + mid restored | — | — | 94 |
+  | After, VLM tail + unread restored | — | — | 79 |
+
+- All three drops reproduced (McNemar p = 0.002, 0.001, 0.002).
+- **3 ← 11 and 26 ← 57: expert tail and unread slots.** Restoring the expert values, or only their tail and unread slots, recovers the task (after against restored: p = 0.007 and < 0.001; expert tail p = 0.022 and < 0.001). The core never leaks in the expert tower here. Core and mid slots alone recover nothing for task 3 and little for task 26 (24 against 14, p = 0.08). Restoring the VLM values does nothing.
+- **37 ← 35: VLM core and mid slots.** Restoring those 8,301 slots recovers it fully (94 against 78, p = 0.002); the VLM tail does not (79). The writer's leak is in the VLM: the arms that close it leave task 37 at 93 and 96 at row 20, against 77 in the original. Restoring expert values also moves it up (87, p = 0.16; tail 90, p = 0.04), but less, and the VLM core + mid swap alone is already full.
+- The leak does not always matter: task 11 wrote 12.7% of task 3's VLM core reads and restoring the VLM values does nothing.
+- Expert tail exposure is nearly equal in the three pairs (6.3–6.9%) while the damage is not (12 of 16, 21 of 35, 16 of 94 lost): what is written matters, not how many reads it reaches.
+- Swapping the expert values the other way (before policy, after values) gives 4/25 for task 3. It is the same policy as the VLM-restored one, so it is not separate evidence.
+- **Selection.** The pairs were chosen for their large drops, so they are not a sample of the typical forgetting. 47 ← 57, the largest drop among one-step victims with no leak (91 → 84 on the cluster), did not reproduce: 92 and 88 of 100, p = 0.42.
+
+**Reading.**
+- Two mechanisms cover these three pairs: the expert tail (writes to slots the earlier task rarely reads, which no veto tested reaches) for the two-step victims, and leaked VLM core and mid writes for the one-step one.
+- The leak is addressed for pairs of the second kind by the hard veto at u = 1. It did not reduce the loss of the one-step tasks among tasks 1–15 (row 15 → 20: −7.4 original, −13.2 arm 1, −11.4 arm 2; n = 5), so it does not by itself account for that group.
+- Not established: whether these account for the remaining forgetting, or why two-step tasks lose so much more. One-step victims lost success on average only in rows with leaking writers (above), which fits; two-step victims also lost it to writers that did not leak.
+- The first-move effect is shown for task 3 only.
