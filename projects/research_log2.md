@@ -289,6 +289,8 @@ Result (12 Nov 26): **7.2** mean over 4 seeds. Per env in train order: e4 0, e6 
   | pooled | — | 54 / 34 | 0.04 |
 
   e6 dropped when e9 was trained (83 → 72), and e4 when e2 was trained (87 → 75).
+
+  *(Correction, 3 Dec 26: the pairing by start state above is not reliable. Until 3 Dec, LiberoEnv advanced its layout counter on every reset, including the resets it and the vector env make after a success, so the same seed did not give the same layouts in two checkpoints once an episode in the batch had succeeded. The success rates stand; these per-episode counts and McNemar tests do not. Fixed in the commit noted in Entry 6.)*
 - **Against pi05.** pi05's five-task run held its earlier tasks level: prior-task mean 69.8 at block 5, against a diagonal of 65.6. SmolVLA fits each task much better but leaks on its two oldest tasks. Absolute levels are not comparable: 10 actions executed per chunk here, 50 on pi05; the SmolVLA paper gives 82.8 vs 51.8 for those settings.
 - **Not yet interpretable without SmolVLA baselines.** Naive sequential training shows how much forgetting the memory prevents; the joint fine-tune and the specialists show how far 81 sits from the ceiling.
 
@@ -676,7 +678,7 @@ Rows 16 and 20 of both arms (the original's are in Entry 5's triangle; bold = ju
 
 **Scripts** (`scripts/vla_analysis/`): `ext_value_swap.py`, `ext_swap_report.py`, `ext_action_probe.py`, `ext_displacement.py`.
 
-**Rollouts in this addendum** ran on the desk PC, 10 actions per chunk, with the object layout pinned to the episode number. This matters because `LiberoEnv` resets itself when an episode succeeds, which advances its layout counter. So the cluster triangle's "paired" seeds do not see the same layouts across checkpoints after the first success. Success rates are unaffected; episode-level pairing is not reliable.
+**Rollouts in this addendum** ran on the desk PC, 10 actions per chunk, with the object layout pinned to the episode number. This matters because `LiberoEnv` resets itself when an episode succeeds, which advances its layout counter. So the cluster triangle's "paired" seeds do not see the same layouts across checkpoints after the first success. Success rates are unaffected; episode-level pairing is not reliable. *(Fixed 3 Dec 26: a layout now advances only at a seeded reset, the start of an episode in lerobot-eval, so a given seed gives the same layouts whatever succeeded before; `tests/envs/test_libero_init_states.py`. Evaluations from then on are paired; earlier ones are not.)*
 
 **1. Routing and exposure do not explain it.**
 - Read overlap (weighted IoU) between tasks is 0.057 on libero_10 (ten tasks), 0.061 on the first ten new tasks and 0.057 on all 20.

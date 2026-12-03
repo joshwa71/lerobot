@@ -171,6 +171,7 @@ class LiberoEnv(gym.Env):
         self._reset_stride = n_envs  # when performing a reset, append `_reset_stride` to `init_state_id`.
 
         self.init_state_id = self.episode_index  # tie each sub-env to a fixed init state
+        self._seeded = False  # set by the first seeded reset (see reset)
 
         # Extract task metadata without allocating GPU resources (safe before fork).
         task = task_suite.get_task(task_id)
@@ -337,7 +338,15 @@ class LiberoEnv(gym.Env):
         raw_obs = self._env.reset()
         if self.init_states and self._init_states is not None:
             raw_obs = self._env.set_init_state(self._init_states[self.init_state_id % len(self._init_states)])
-            self.init_state_id += self._reset_stride  # Change init_state_id when reset
+            # Advance to this sub-env's next init state only at the start of an episode. When the caller seeds its
+            # resets (lerobot-eval does, one seed per episode), only a seeded reset starts one: the env's own reset
+            # after a termination (in step) and a vector env's autoreset are unseeded and must not advance it, or
+            # every success would shift the init states of all later episodes and two policies evaluated with the
+            # same seeds would not see the same init states. An env that is never seeded advances on every reset.
+            if seed is not None or not self._seeded:
+                self.init_state_id += self._reset_stride
+        if seed is not None:
+            self._seeded = True
 
         # After reset, objects may be unstable (slightly floating, intersecting, etc.).
         # Step the simulator with a no-op action for a few frames so everything settles.
