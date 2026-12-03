@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Split libero_90 + libero_ext (150 tasks) into a pretraining set and a sequential set with full coverage.
+"""Split libero_90 + libero_ext into a pretraining set and a sequential set with full coverage.
 
 Every primitive, subject, target and arena that a sequential task's goal uses must appear in at least --cover
 pretraining tasks; distractors do not count. Read from each task's BDDL goal:
@@ -8,8 +8,12 @@ pretraining tasks; distractors do not count. Read from each task's BDDL goal:
   target     the receiver (second argument); a placement relative to a table region ("in front of the plate") counts as
              its reference object, and the dining-set mat as the dining set;
   arena      the BDDL problem class (kitchen, living-room or study tabletop, plain tabletop, coffee table, floor).
-Tasks sharing an instruction string go to the same side, so the pretraining data can be filtered by instruction. The
-sequential set keeps --two_step two-step tasks. Among the splits that satisfy this, one is drawn at random (a random
+Only tasks with demonstrations are used, each under its instruction in its dataset: the libero_90 dataset
+(jesbu1/libero_90_lerobot) has no episodes of LIVING_ROOM_SCENE2 "pick up the butter and put it in the basket", and
+words four tasks as their file names do. It also pools the episodes of task files that share an instruction (12
+instructions, 2-3 files each) with no scene label, so tasks sharing a dataset instruction go to the same side, and only
+to pretraining: a sequential task must be one env with its own episodes. The sequential set keeps --two_step two-step
+tasks and --seq_ext libero_ext tasks. Among the splits that satisfy this, one is drawn at random (a random
 objective in a MILP, --seed), and the sequential tasks are put in a random order.
 
   python scripts/libero_tasks/coverage_split.py --seed 0 --out scripts/libero_tasks/coverage_split_s0.json
@@ -62,19 +66,38 @@ def parse(path):
     return {"lang": lang, "arena": arena, "elements": el, "n_steps": len(atoms)}
 
 
-def load():
+def dataset_tasks(path):
+    import pandas as pd
+
+    return {str(s).strip().lower(): str(s) for s in pd.read_parquet(path).index}
+
+
+def load(l90_tasks, ext_tasks):
+    """Tasks with demonstrations, each with "dataset_task": its instruction in its dataset."""
+    l90, ext = dataset_tasks(l90_tasks), dataset_tasks(ext_tasks)
     with open(os.path.expanduser("~/.libero/config.yaml")) as f:
         bddl_root = yaml.safe_load(f)["bddl_files"]
     tasks = []
     for p in sorted(glob.glob(os.path.join(bddl_root, "libero_90", "*.bddl"))):
         d = parse(p)
-        d.update(suite="libero_90", name=os.path.basename(p)[:-5], two_step=d["n_steps"] > 1)
+        name = os.path.basename(p)[:-5]
+        by_file = re.sub(r"^[A-Z_]+SCENE\d+_", "", name).replace("_", " ").lower()
+        ds = l90.get(d["lang"]) or l90.get(by_file)
+        if ds is None:
+            continue
+        d.update(suite="libero_90", name=name, two_step=d["n_steps"] > 1, dataset_task=ds)
         tasks.append(d)
     with open(os.path.join(REPO, "src/lerobot/envs/libero_ext/suite.json")) as f:
         suite = json.load(f)["tasks"]
     for i, s in enumerate(suite):
         d = parse(os.path.join(REPO, "src/lerobot/envs/libero_ext/files", s["bddl_file"]))
-        d.update(suite="libero_ext", name=s["name"], task_index=i, two_step=s["kind"] == 2)
+        d.update(
+            suite="libero_ext",
+            name=s["name"],
+            task_index=i,
+            two_step=s["kind"] == 2,
+            dataset_task=ext[d["lang"]],
+        )
         tasks.append(d)
     return tasks
 
@@ -91,8 +114,10 @@ def main():
     ap.add_argument("--cover", type=int, default=2)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--l90_tasks", default=os.path.join(REPO, "outputs/libero_90/meta/tasks.parquet"))
+    ap.add_argument("--ext_tasks", default=os.path.join(REPO, "outputs/libero_ext_v6/meta/tasks.parquet"))
     a = ap.parse_args()
-    tasks = load()
+    tasks = load(a.l90_tasks, a.ext_tasks)
     n = len(tasks)
     prov = collections.defaultdict(list)
     for i, d in enumerate(tasks):
@@ -117,14 +142,14 @@ def main():
             row[others] = -1.0
             row[i] = -a.cover
             add(row, -len(others))
-    by_lang = collections.defaultdict(list)
+    by_task = collections.defaultdict(list)
     for i, d in enumerate(tasks):
-        by_lang[d["lang"]].append(i)
-    for group in by_lang.values():
-        for j in group[1:]:
-            row = np.zeros(n)
-            row[group[0]], row[j] = 1.0, -1.0
-            add(row, 0, 0)
+        by_task[d["dataset_task"]].append(i)
+    shared = np.zeros(n)
+    for group in by_task.values():
+        if len(group) > 1:
+            shared[group] = 1.0
+    add(shared, 0, 0)  # tasks sharing a dataset instruction stay in pretraining
     rng = np.random.default_rng(a.seed)
     res = milp(
         c=-rng.random(n),
@@ -143,7 +168,13 @@ def main():
 
     def entry(i):
         d = tasks[i]
-        out = {"suite": d["suite"], "name": d["name"], "language": d["lang"], "two_step": d["two_step"]}
+        out = {
+            "suite": d["suite"],
+            "name": d["name"],
+            "language": d["lang"],
+            "dataset_task": d["dataset_task"],
+            "two_step": d["two_step"],
+        }
         if "task_index" in d:
             out["task_index"] = d["task_index"]
         return out
