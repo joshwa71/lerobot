@@ -736,3 +736,29 @@ Rows 16 and 20 of both arms (the original's are in Entry 5's triangle; bold = ju
 - The first-move effect is shown for task 3 only.
 
 *Agreed (3 Dec 26): the leak is patched in all later runs* with the hard veto at τ = 1 (`--protect_hard_u=1.0`, as in the first arm). It blocks writes only to slots with u = 1, the union of earlier tasks' core-50 sets (51% of a task's read mass; 31% / 35% of each table while tasks 16 / 20 train), and leaves every other slot writable at the usual (1 − u)⁴ ranking. τ = 1 is the mildest setting of the veto; lower τ blocks more.
+
+## Entry 7 - 3 Dec 26 (back to the dataset: a pretraining set that covers the sequence)
+
+**Why.** Checking what our tasks share with libero_90 showed that the dataset was not what `dataset_gen.md` §2 says. Its novelty check counted an object as seen if any LIBERO suite used it, but the pretraining data is libero_90 alone. Against libero_90:
+- 14 of the first run's 20 tasks have an object or fixture in their goal that libero_90 never contains (white storage box, popcorn, short fridge, macaroni and cheese, cookies, ramekin, bbq sauce, salad dressing, bowl drainer), and 2 are in arenas it never uses (coffee table, plain tabletop);
+- by role, 51 of the 60 tasks use a primitive, subject, target or arena that no libero_90 goal does.
+
+libero_10, whose retention held, is built entirely from libero_90's scenes, objects and motions. So the libero_ext results so far mix forgetting with tasks whose ingredients the pretrained backbone and the frozen routers have never seen.
+
+**Agreed design.** Pretraining and sequence are disjoint as whole tasks, but every primitive (On, In, Open, Close, TurnOn, TurnOff, Lifted), subject (the object moved or the fixture operated), target and arena (room type) of a sequential task's goal appears in the pretraining set. Distractors may be new. libero_90 and libero_ext are mixed and the split resampled to meet this.
+
+**The split** (`scripts/libero_tasks/coverage_split.py`, seed 0; `coverage_split_s0.json`):
+- Pool: libero_90's 90 tasks and libero_ext's 60, less one libero_90 task with no demonstrations in our libero_90 dataset (LIVING_ROOM_SCENE2 "pick up the butter and put it in the basket"; libero_90 always trained on 89 tasks).
+- Each element of each sequential task is in at least 2 pretraining tasks.
+- Tasks that share an instruction in the libero_90 dataset (12 instructions, 2–3 task files each, episodes pooled without a scene label) stay in pretraining.
+- Sequence: 60 tasks, 30 from libero_90 and 30 from libero_ext, 27 of them two-step (27 is the most these constraints allow with an even mix), in a random order. Pretraining: 89 tasks, 59 from libero_90 and 30 from libero_ext.
+- Drawn at random among the splits that satisfy this (a MILP with a random objective and the counts fixed as constraints).
+
+**Datasets** (`scripts/datasets/build_libero_mix.py`): `libero_mix_s0_pre` and `libero_mix_s0_seq` keep the same 133-entry task table (libero_90's 73 instructions at 0–72, libero_ext's 60 at 73–132). Four libero_90 instructions that the dataset words as their file names are renamed to the env's wording, so a sequential task is trained and evaluated under one instruction.
+
+**Runs.** The pretraining stages of the paper cell, with libero_90 replaced by `libero_mix_s0_pre`:
+- stage 1 (`configs/mix_s0_base.sh`): `smolvla_base`, all weights, no memory, 50k steps, bs 32, as the libero_90 base;
+- warm-up, audit and A-phase (`configs/cell_s2_mix_s0.sh`): settings as `cell_s2_seq5`, with the audit on all 60 sequential tasks instead of libero_10's ten.
+
+The sequential stage needs support for a sequence that spans two env suites (libero_90 and libero_ext) before it can run.
+
