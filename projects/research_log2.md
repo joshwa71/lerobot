@@ -732,3 +732,5 @@ Rows 16 and 20 of both arms (the original's are in Entry 5's triangle; bold = ju
 - The leak is addressed for pairs of the second kind by the hard veto at u = 1. It did not reduce the loss of the one-step tasks among tasks 1–15 (row 15 → 20: −7.4 original, −13.2 arm 1, −11.4 arm 2; n = 5), so it does not by itself account for that group.
 - Not established: whether these account for the remaining forgetting, or why two-step tasks lose so much more. One-step victims lost success on average only in rows with leaking writers (above), which fits; two-step victims also lost it to writers that did not leak.
 - The first-move effect is shown for task 3 only.
+
+*Agreed (3 Dec 26): the leak is patched in all later runs* with the hard veto at τ = 1 (`--protect_hard_u=1.0`, as in the first arm). It blocks writes only to slots with u = 1, the union of earlier tasks' core-50 sets (51% of a task's read mass; 31% / 35% of each table while tasks 16 / 20 train), and leaves every other slot writable at the usual (1 − u)⁴ ranking. τ = 1 is the mildest setting of the veto; lower τ blocks more.
