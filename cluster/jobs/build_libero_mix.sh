@@ -8,7 +8,9 @@
 # datasets cache): ~160 GB for the pretraining part. The result is copied to /SAN and renamed into place.
 #$ -S /bin/bash
 #$ -N build_libero_mix
-#$ -l tmem=8G,h_vmem=8G,h_rt=16:00:00,tscratch=200G
+# tmem, h_vmem and tscratch are per slot (SGE consumables), so x8: 64 GB of memory and 200 GB of scratch. (3 Dec 26:
+# tscratch=200G asked for 1.6 TB and the job could never start.)
+#$ -l tmem=8G,h_vmem=8G,h_rt=16:00:00,tscratch=25G
 #$ -pe smp 8
 #$ -R y
 #$ -j y
