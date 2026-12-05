@@ -1,0 +1,427 @@
+{
+ "name": "libero_mix_s0",
+ "split": "scripts/libero_tasks/coverage_split_s0.json",
+ "max_steps": 520,
+ "tasks": [
+  {
+   "name": "S18_put_the_wine_bottle_on_the_shelf_and_put_the_cookies_on_the_storage_box",
+   "suite": "libero_ext",
+   "language": "put the wine bottle on the shelf and put the cookies on the storage box",
+   "bddl_file": "S18_put_the_wine_bottle_on_the_shelf_and_put_the_cookies_on_the_storage_box.bddl",
+   "init_file": "S18_put_the_wine_bottle_on_the_shelf_and_put_the_cookies_on_the_storage_box.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE7_put_the_white_bowl_to_the_right_of_the_plate",
+   "suite": "libero_90",
+   "language": "put the white bowl to the right of the plate",
+   "bddl_file": "KITCHEN_SCENE7_put_the_white_bowl_to_the_right_of_the_plate.bddl",
+   "init_file": "KITCHEN_SCENE7_put_the_white_bowl_to_the_right_of_the_plate.pruned_init"
+  },
+  {
+   "name": "S19_put_the_ramekin_on_the_storage_box_and_put_the_popcorn_on_the_shelf",
+   "suite": "libero_ext",
+   "language": "put the ramekin on the storage box and put the popcorn on the shelf",
+   "bddl_file": "S19_put_the_ramekin_on_the_storage_box_and_put_the_popcorn_on_the_shelf.bddl",
+   "init_file": "S19_put_the_ramekin_on_the_storage_box_and_put_the_popcorn_on_the_shelf.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE10_put_the_chocolate_pudding_in_the_top_drawer_of_the_cabinet_and_close_it",
+   "suite": "libero_90",
+   "language": "put the chocolate pudding in the top drawer of the cabinet and close it",
+   "bddl_file": "KITCHEN_SCENE10_put_the_chocolate_pudding_in_the_top_drawer_of_the_cabinet_and_close_it.bddl",
+   "init_file": "KITCHEN_SCENE10_put_the_chocolate_pudding_in_the_top_drawer_of_the_cabinet_and_close_it.pruned_init"
+  },
+  {
+   "name": "S03_put_the_cream_cheese_on_the_plate_and_put_the_wine_bottle_on_the_cabinet",
+   "suite": "libero_ext",
+   "language": "put the cream cheese on the plate and put the wine bottle on the cabinet",
+   "bddl_file": "S03_put_the_cream_cheese_on_the_plate_and_put_the_wine_bottle_on_the_cabinet.bddl",
+   "init_file": "S03_put_the_cream_cheese_on_the_plate_and_put_the_wine_bottle_on_the_cabinet.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE8_put_the_right_moka_pot_on_the_stove",
+   "suite": "libero_90",
+   "language": "put the right moka pot on the stove",
+   "bddl_file": "KITCHEN_SCENE8_put_the_right_moka_pot_on_the_stove.bddl",
+   "init_file": "KITCHEN_SCENE8_put_the_right_moka_pot_on_the_stove.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE2_put_the_middle_black_bowl_on_the_plate",
+   "suite": "libero_90",
+   "language": "put the black bowl in the middle on the plate",
+   "bddl_file": "KITCHEN_SCENE2_put_the_middle_black_bowl_on_the_plate.bddl",
+   "init_file": "KITCHEN_SCENE2_put_the_middle_black_bowl_on_the_plate.pruned_init"
+  },
+  {
+   "name": "S15_put_the_ramekin_in_the_tray",
+   "suite": "libero_ext",
+   "language": "put the ramekin in the tray",
+   "bddl_file": "S15_put_the_ramekin_in_the_tray.bddl",
+   "init_file": "S15_put_the_ramekin_in_the_tray.pruned_init"
+  },
+  {
+   "name": "LIVING_ROOM_SCENE6_put_the_red_mug_on_the_plate",
+   "suite": "libero_90",
+   "language": "put the red mug on the plate",
+   "bddl_file": "LIVING_ROOM_SCENE6_put_the_red_mug_on_the_plate.bddl",
+   "init_file": "LIVING_ROOM_SCENE6_put_the_red_mug_on_the_plate.pruned_init"
+  },
+  {
+   "name": "S27_open_the_top_drawer_and_put_the_popcorn_in_it",
+   "suite": "libero_ext",
+   "language": "open the top drawer and put the popcorn in it",
+   "bddl_file": "S27_open_the_top_drawer_and_put_the_popcorn_in_it.bddl",
+   "init_file": "S27_open_the_top_drawer_and_put_the_popcorn_in_it.pruned_init"
+  },
+  {
+   "name": "S24_put_the_wine_bottle_to_the_left_of_the_basket_and_put_the_chocolate_pudding_in_the_left_of_the_caddy",
+   "suite": "libero_ext",
+   "language": "put the wine bottle to the left of the basket and put the chocolate pudding in the left of the caddy",
+   "bddl_file": "S24_put_the_wine_bottle_to_the_left_of_the_basket_and_put_the_chocolate_pudding_in_the_left_of_the_caddy.bddl",
+   "init_file": "S24_put_the_wine_bottle_to_the_left_of_the_basket_and_put_the_chocolate_pudding_in_the_left_of_the_caddy.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE4_put_the_wine_bottle_in_the_bottom_drawer_of_the_cabinet",
+   "suite": "libero_90",
+   "language": "put the wine bottle in the bottom drawer of the cabinet",
+   "bddl_file": "KITCHEN_SCENE4_put_the_wine_bottle_in_the_bottom_drawer_of_the_cabinet.bddl",
+   "init_file": "KITCHEN_SCENE4_put_the_wine_bottle_in_the_bottom_drawer_of_the_cabinet.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE1_open_the_top_drawer_of_the_cabinet_and_put_the_bowl_in_it",
+   "suite": "libero_90",
+   "language": "open the top drawer of the cabinet and put the bowl in it",
+   "bddl_file": "KITCHEN_SCENE1_open_the_top_drawer_of_the_cabinet_and_put_the_bowl_in_it.bddl",
+   "init_file": "KITCHEN_SCENE1_open_the_top_drawer_of_the_cabinet_and_put_the_bowl_in_it.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE4_close_the_bottom_drawer_of_the_cabinet_and_open_the_top_drawer",
+   "suite": "libero_90",
+   "language": "close the bottom drawer of the cabinet and open the top drawer",
+   "bddl_file": "KITCHEN_SCENE4_close_the_bottom_drawer_of_the_cabinet_and_open_the_top_drawer.bddl",
+   "init_file": "KITCHEN_SCENE4_close_the_bottom_drawer_of_the_cabinet_and_open_the_top_drawer.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE10_put_the_butter_at_the_front_in_the_top_drawer_of_the_cabinet_and_close_it",
+   "suite": "libero_90",
+   "language": "put the butter at the front in the top drawer of the cabinet and close it",
+   "bddl_file": "KITCHEN_SCENE10_put_the_butter_at_the_front_in_the_top_drawer_of_the_cabinet_and_close_it.bddl",
+   "init_file": "KITCHEN_SCENE10_put_the_butter_at_the_front_in_the_top_drawer_of_the_cabinet_and_close_it.pruned_init"
+  },
+  {
+   "name": "S01_put_the_bbq_sauce_in_the_fridge_and_put_the_mug_on_the_cabinet",
+   "suite": "libero_ext",
+   "language": "put the bbq sauce in the fridge and put the mug on the cabinet",
+   "bddl_file": "S01_put_the_bbq_sauce_in_the_fridge_and_put_the_mug_on_the_cabinet.bddl",
+   "init_file": "S01_put_the_bbq_sauce_in_the_fridge_and_put_the_mug_on_the_cabinet.pruned_init"
+  },
+  {
+   "name": "LIVING_ROOM_SCENE4_stack_the_left_bowl_on_the_right_bowl_and_place_them_in_the_tray",
+   "suite": "libero_90",
+   "language": "stack the left bowl on the right bowl and place them in the tray",
+   "bddl_file": "LIVING_ROOM_SCENE4_stack_the_left_bowl_on_the_right_bowl_and_place_them_in_the_tray.bddl",
+   "init_file": "LIVING_ROOM_SCENE4_stack_the_left_bowl_on_the_right_bowl_and_place_them_in_the_tray.pruned_init"
+  },
+  {
+   "name": "LIVING_ROOM_SCENE4_stack_the_right_bowl_on_the_left_bowl_and_place_them_in_the_tray",
+   "suite": "libero_90",
+   "language": "stack the right bowl on the left bowl and place them in the tray",
+   "bddl_file": "LIVING_ROOM_SCENE4_stack_the_right_bowl_on_the_left_bowl_and_place_them_in_the_tray.bddl",
+   "init_file": "LIVING_ROOM_SCENE4_stack_the_right_bowl_on_the_left_bowl_and_place_them_in_the_tray.pruned_init"
+  },
+  {
+   "name": "S05_put_the_popcorn_in_the_bowl",
+   "suite": "libero_ext",
+   "language": "put the popcorn in the bowl",
+   "bddl_file": "S05_put_the_popcorn_in_the_bowl.bddl",
+   "init_file": "S05_put_the_popcorn_in_the_bowl.pruned_init"
+  },
+  {
+   "name": "LIVING_ROOM_SCENE5_put_the_yellow_and_white_mug_on_the_right_plate",
+   "suite": "libero_90",
+   "language": "put the yellow and white mug on the right plate",
+   "bddl_file": "LIVING_ROOM_SCENE5_put_the_yellow_and_white_mug_on_the_right_plate.bddl",
+   "init_file": "LIVING_ROOM_SCENE5_put_the_yellow_and_white_mug_on_the_right_plate.pruned_init"
+  },
+  {
+   "name": "LIVING_ROOM_SCENE3_pick_up_the_ketchup_and_put_it_in_the_tray",
+   "suite": "libero_90",
+   "language": "pick up the ketchup and put it in the tray",
+   "bddl_file": "LIVING_ROOM_SCENE3_pick_up_the_ketchup_and_put_it_in_the_tray.bddl",
+   "init_file": "LIVING_ROOM_SCENE3_pick_up_the_ketchup_and_put_it_in_the_tray.pruned_init"
+  },
+  {
+   "name": "S13_put_the_butter_in_the_bowl_and_put_the_tomato_sauce_on_the_storage_box",
+   "suite": "libero_ext",
+   "language": "put the butter in the bowl and put the tomato sauce on the storage box",
+   "bddl_file": "S13_put_the_butter_in_the_bowl_and_put_the_tomato_sauce_on_the_storage_box.bddl",
+   "init_file": "S13_put_the_butter_in_the_bowl_and_put_the_tomato_sauce_on_the_storage_box.pruned_init"
+  },
+  {
+   "name": "S06_put_the_book_on_the_cabinet_and_put_the_moka_pot_in_the_tray",
+   "suite": "libero_ext",
+   "language": "put the book on the cabinet and put the moka pot in the tray",
+   "bddl_file": "S06_put_the_book_on_the_cabinet_and_put_the_moka_pot_in_the_tray.bddl",
+   "init_file": "S06_put_the_book_on_the_cabinet_and_put_the_moka_pot_in_the_tray.pruned_init"
+  },
+  {
+   "name": "S04_put_the_macaroni_on_the_cabinet",
+   "suite": "libero_ext",
+   "language": "put the macaroni on the cabinet",
+   "bddl_file": "S04_put_the_macaroni_on_the_cabinet.bddl",
+   "init_file": "S04_put_the_macaroni_on_the_cabinet.pruned_init"
+  },
+  {
+   "name": "S23_put_the_macaroni_in_the_basket_and_put_the_moka_pot_to_the_right_of_the_plate",
+   "suite": "libero_ext",
+   "language": "put the macaroni in the basket and put the moka pot to the right of the plate",
+   "bddl_file": "S23_put_the_macaroni_in_the_basket_and_put_the_moka_pot_to_the_right_of_the_plate.bddl",
+   "init_file": "S23_put_the_macaroni_in_the_basket_and_put_the_moka_pot_to_the_right_of_the_plate.pruned_init"
+  },
+  {
+   "name": "S03_put_the_bbq_sauce_in_the_bottom_drawer_and_put_the_ketchup_in_front_of_the_plate",
+   "suite": "libero_ext",
+   "language": "put the bbq sauce in the bottom drawer and put the ketchup in front of the plate",
+   "bddl_file": "S03_put_the_bbq_sauce_in_the_bottom_drawer_and_put_the_ketchup_in_front_of_the_plate.bddl",
+   "init_file": "S03_put_the_bbq_sauce_in_the_bottom_drawer_and_put_the_ketchup_in_front_of_the_plate.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE10_close_the_top_drawer_of_the_cabinet_and_put_the_black_bowl_on_top_of_it",
+   "suite": "libero_90",
+   "language": "close the top drawer of the cabinet and put the black bowl on top of it",
+   "bddl_file": "KITCHEN_SCENE10_close_the_top_drawer_of_the_cabinet_and_put_the_black_bowl_on_top_of_it.bddl",
+   "init_file": "KITCHEN_SCENE10_close_the_top_drawer_of_the_cabinet_and_put_the_black_bowl_on_top_of_it.pruned_init"
+  },
+  {
+   "name": "S13_lift_the_bowl",
+   "suite": "libero_ext",
+   "language": "lift the bowl",
+   "bddl_file": "S13_lift_the_bowl.bddl",
+   "init_file": "S13_lift_the_bowl.pruned_init"
+  },
+  {
+   "name": "LIVING_ROOM_SCENE6_put_the_white_mug_on_the_plate",
+   "suite": "libero_90",
+   "language": "put the white mug on the plate",
+   "bddl_file": "LIVING_ROOM_SCENE6_put_the_white_mug_on_the_plate.bddl",
+   "init_file": "LIVING_ROOM_SCENE6_put_the_white_mug_on_the_plate.pruned_init"
+  },
+  {
+   "name": "S22_put_the_bbq_sauce_in_the_basket_and_put_the_cream_cheese_in_the_bowl",
+   "suite": "libero_ext",
+   "language": "put the bbq sauce in the basket and put the cream cheese in the bowl",
+   "bddl_file": "S22_put_the_bbq_sauce_in_the_basket_and_put_the_cream_cheese_in_the_bowl.bddl",
+   "init_file": "S22_put_the_bbq_sauce_in_the_basket_and_put_the_cream_cheese_in_the_bowl.pruned_init"
+  },
+  {
+   "name": "STUDY_SCENE4_pick_up_the_book_in_the_middle_and_place_it_on_the_cabinet_shelf",
+   "suite": "libero_90",
+   "language": "pick up the book in the middle and place it on the cabinet shelf",
+   "bddl_file": "STUDY_SCENE4_pick_up_the_book_in_the_middle_and_place_it_on_the_cabinet_shelf.bddl",
+   "init_file": "STUDY_SCENE4_pick_up_the_book_in_the_middle_and_place_it_on_the_cabinet_shelf.pruned_init"
+  },
+  {
+   "name": "LIVING_ROOM_SCENE5_put_the_red_mug_on_the_right_plate",
+   "suite": "libero_90",
+   "language": "put the red mug on the right plate",
+   "bddl_file": "LIVING_ROOM_SCENE5_put_the_red_mug_on_the_right_plate.bddl",
+   "init_file": "LIVING_ROOM_SCENE5_put_the_red_mug_on_the_right_plate.pruned_init"
+  },
+  {
+   "name": "S12_put_the_alphabet_soup_on_the_cabinet",
+   "suite": "libero_ext",
+   "language": "put the alphabet soup on the cabinet",
+   "bddl_file": "S12_put_the_alphabet_soup_on_the_cabinet.bddl",
+   "init_file": "S12_put_the_alphabet_soup_on_the_cabinet.pruned_init"
+  },
+  {
+   "name": "S10_put_the_book_in_the_bottom_drawer_and_put_the_orange_juice_on_the_shelf",
+   "suite": "libero_ext",
+   "language": "put the book in the bottom drawer and put the orange juice on the shelf",
+   "bddl_file": "S10_put_the_book_in_the_bottom_drawer_and_put_the_orange_juice_on_the_shelf.bddl",
+   "init_file": "S10_put_the_book_in_the_bottom_drawer_and_put_the_orange_juice_on_the_shelf.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE2_stack_the_black_bowl_at_the_front_on_the_black_bowl_in_the_middle",
+   "suite": "libero_90",
+   "language": "stack the black bowl at the front on the black bowl in the middle",
+   "bddl_file": "KITCHEN_SCENE2_stack_the_black_bowl_at_the_front_on_the_black_bowl_in_the_middle.bddl",
+   "init_file": "KITCHEN_SCENE2_stack_the_black_bowl_at_the_front_on_the_black_bowl_in_the_middle.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE1_open_the_bottom_drawer_of_the_cabinet",
+   "suite": "libero_90",
+   "language": "open the bottom drawer of the cabinet",
+   "bddl_file": "KITCHEN_SCENE1_open_the_bottom_drawer_of_the_cabinet.bddl",
+   "init_file": "KITCHEN_SCENE1_open_the_bottom_drawer_of_the_cabinet.pruned_init"
+  },
+  {
+   "name": "STUDY_SCENE4_pick_up_the_book_on_the_left_and_place_it_on_top_of_the_shelf",
+   "suite": "libero_90",
+   "language": "pick up the book on the left and place it on top of the shelf",
+   "bddl_file": "STUDY_SCENE4_pick_up_the_book_on_the_left_and_place_it_on_top_of_the_shelf.bddl",
+   "init_file": "STUDY_SCENE4_pick_up_the_book_on_the_left_and_place_it_on_top_of_the_shelf.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE4_put_the_black_bowl_in_the_bottom_drawer_of_the_cabinet",
+   "suite": "libero_90",
+   "language": "put the black bowl in the bottom drawer of the cabinet",
+   "bddl_file": "KITCHEN_SCENE4_put_the_black_bowl_in_the_bottom_drawer_of_the_cabinet.bddl",
+   "init_file": "KITCHEN_SCENE4_put_the_black_bowl_in_the_bottom_drawer_of_the_cabinet.pruned_init"
+  },
+  {
+   "name": "S10_put_the_milk_on_the_cabinet",
+   "suite": "libero_ext",
+   "language": "put the milk on the cabinet",
+   "bddl_file": "S10_put_the_milk_on_the_cabinet.bddl",
+   "init_file": "S10_put_the_milk_on_the_cabinet.pruned_init"
+  },
+  {
+   "name": "S14_put_the_ketchup_on_the_shelf_and_put_the_cream_cheese_in_the_right_of_the_caddy",
+   "suite": "libero_ext",
+   "language": "put the ketchup on the shelf and put the cream cheese in the right of the caddy",
+   "bddl_file": "S14_put_the_ketchup_on_the_shelf_and_put_the_cream_cheese_in_the_right_of_the_caddy.bddl",
+   "init_file": "S14_put_the_ketchup_on_the_shelf_and_put_the_cream_cheese_in_the_right_of_the_caddy.pruned_init"
+  },
+  {
+   "name": "S12_put_the_moka_pot_on_the_shelf_and_put_the_butter_in_the_left_of_the_caddy",
+   "suite": "libero_ext",
+   "language": "put the moka pot on the shelf and put the butter in the left of the caddy",
+   "bddl_file": "S12_put_the_moka_pot_on_the_shelf_and_put_the_butter_in_the_left_of_the_caddy.bddl",
+   "init_file": "S12_put_the_moka_pot_on_the_shelf_and_put_the_butter_in_the_left_of_the_caddy.pruned_init"
+  },
+  {
+   "name": "STUDY_SCENE2_pick_up_the_book_and_place_it_in_the_back_compartment_of_the_caddy",
+   "suite": "libero_90",
+   "language": "pick up the book and place it in the back compartment of the caddy",
+   "bddl_file": "STUDY_SCENE2_pick_up_the_book_and_place_it_in_the_back_compartment_of_the_caddy.bddl",
+   "init_file": "STUDY_SCENE2_pick_up_the_book_and_place_it_in_the_back_compartment_of_the_caddy.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE9_put_the_frying_pan_under_the_cabinet_shelf",
+   "suite": "libero_90",
+   "language": "put the frying pan under the cabinet shelf",
+   "bddl_file": "KITCHEN_SCENE9_put_the_frying_pan_under_the_cabinet_shelf.bddl",
+   "init_file": "KITCHEN_SCENE9_put_the_frying_pan_under_the_cabinet_shelf.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE10_put_the_butter_at_the_back_in_the_top_drawer_of_the_cabinet_and_close_it",
+   "suite": "libero_90",
+   "language": "put the butter at the back in the top drawer of the cabinet and close it",
+   "bddl_file": "KITCHEN_SCENE10_put_the_butter_at_the_back_in_the_top_drawer_of_the_cabinet_and_close_it.bddl",
+   "init_file": "KITCHEN_SCENE10_put_the_butter_at_the_back_in_the_top_drawer_of_the_cabinet_and_close_it.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE6_close_the_microwave",
+   "suite": "libero_90",
+   "language": "close the microwave",
+   "bddl_file": "KITCHEN_SCENE6_close_the_microwave.bddl",
+   "init_file": "KITCHEN_SCENE6_close_the_microwave.pruned_init"
+  },
+  {
+   "name": "S11_put_the_mug_on_the_shelf",
+   "suite": "libero_ext",
+   "language": "put the mug on the shelf",
+   "bddl_file": "S11_put_the_mug_on_the_shelf.bddl",
+   "init_file": "S11_put_the_mug_on_the_shelf.pruned_init"
+  },
+  {
+   "name": "STUDY_SCENE4_pick_up_the_book_on_the_right_and_place_it_on_the_cabinet_shelf",
+   "suite": "libero_90",
+   "language": "pick up the book on the right and place it on the cabinet shelf",
+   "bddl_file": "STUDY_SCENE4_pick_up_the_book_on_the_right_and_place_it_on_the_cabinet_shelf.bddl",
+   "init_file": "STUDY_SCENE4_pick_up_the_book_on_the_right_and_place_it_on_the_cabinet_shelf.pruned_init"
+  },
+  {
+   "name": "S08_put_the_bowl_in_the_microwave_and_put_the_butter_on_the_cabinet",
+   "suite": "libero_ext",
+   "language": "put the bowl in the microwave and put the butter on the cabinet",
+   "bddl_file": "S08_put_the_bowl_in_the_microwave_and_put_the_butter_on_the_cabinet.bddl",
+   "init_file": "S08_put_the_bowl_in_the_microwave_and_put_the_butter_on_the_cabinet.pruned_init"
+  },
+  {
+   "name": "S11_put_the_ketchup_on_the_storage_box_and_put_the_orange_juice_on_the_cabinet",
+   "suite": "libero_ext",
+   "language": "put the ketchup on the storage box and put the orange juice on the cabinet",
+   "bddl_file": "S11_put_the_ketchup_on_the_storage_box_and_put_the_orange_juice_on_the_cabinet.bddl",
+   "init_file": "S11_put_the_ketchup_on_the_storage_box_and_put_the_orange_juice_on_the_cabinet.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE9_put_the_frying_pan_on_the_cabinet_shelf",
+   "suite": "libero_90",
+   "language": "put the frying pan on the cabinet shelf",
+   "bddl_file": "KITCHEN_SCENE9_put_the_frying_pan_on_the_cabinet_shelf.bddl",
+   "init_file": "KITCHEN_SCENE9_put_the_frying_pan_on_the_cabinet_shelf.pruned_init"
+  },
+  {
+   "name": "S24_put_the_popcorn_in_the_basket",
+   "suite": "libero_ext",
+   "language": "put the popcorn in the basket",
+   "bddl_file": "S24_put_the_popcorn_in_the_basket.bddl",
+   "init_file": "S24_put_the_popcorn_in_the_basket.pruned_init"
+  },
+  {
+   "name": "KITCHEN_SCENE2_put_the_black_bowl_at_the_back_on_the_plate",
+   "suite": "libero_90",
+   "language": "put the black bowl at the back on the plate",
+   "bddl_file": "KITCHEN_SCENE2_put_the_black_bowl_at_the_back_on_the_plate.bddl",
+   "init_file": "KITCHEN_SCENE2_put_the_black_bowl_at_the_back_on_the_plate.pruned_init"
+  },
+  {
+   "name": "S21_put_the_cookies_in_the_tray",
+   "suite": "libero_ext",
+   "language": "put the cookies in the tray",
+   "bddl_file": "S21_put_the_cookies_in_the_tray.bddl",
+   "init_file": "S21_put_the_cookies_in_the_tray.pruned_init"
+  },
+  {
+   "name": "S01_put_the_cookies_in_the_bowl",
+   "suite": "libero_ext",
+   "language": "put the cookies in the bowl",
+   "bddl_file": "S01_put_the_cookies_in_the_bowl.bddl",
+   "init_file": "S01_put_the_cookies_in_the_bowl.pruned_init"
+  },
+  {
+   "name": "STUDY_SCENE3_pick_up_the_red_mug_and_place_it_to_the_right_of_the_caddy",
+   "suite": "libero_90",
+   "language": "pick up the red mug and place it to the right compartment of the caddy",
+   "bddl_file": "STUDY_SCENE3_pick_up_the_red_mug_and_place_it_to_the_right_of_the_caddy.bddl",
+   "init_file": "STUDY_SCENE3_pick_up_the_red_mug_and_place_it_to_the_right_of_the_caddy.pruned_init"
+  },
+  {
+   "name": "S08_put_the_orange_juice_to_the_right_of_the_bowl",
+   "suite": "libero_ext",
+   "language": "put the orange juice to the right of the bowl",
+   "bddl_file": "S08_put_the_orange_juice_to_the_right_of_the_bowl.bddl",
+   "init_file": "S08_put_the_orange_juice_to_the_right_of_the_bowl.pruned_init"
+  },
+  {
+   "name": "LIVING_ROOM_SCENE1_pick_up_the_cream_cheese_box_and_put_it_in_the_basket",
+   "suite": "libero_90",
+   "language": "pick up the cream cheese box and put it in the basket",
+   "bddl_file": "LIVING_ROOM_SCENE1_pick_up_the_cream_cheese_box_and_put_it_in_the_basket.bddl",
+   "init_file": "LIVING_ROOM_SCENE1_pick_up_the_cream_cheese_box_and_put_it_in_the_basket.pruned_init"
+  },
+  {
+   "name": "S09_put_the_ketchup_in_the_fridge_and_put_the_macaroni_in_the_tray",
+   "suite": "libero_ext",
+   "language": "put the ketchup in the fridge and put the macaroni in the tray",
+   "bddl_file": "S09_put_the_ketchup_in_the_fridge_and_put_the_macaroni_in_the_tray.bddl",
+   "init_file": "S09_put_the_ketchup_in_the_fridge_and_put_the_macaroni_in_the_tray.pruned_init"
+  },
+  {
+   "name": "S17_put_the_cream_cheese_on_the_storage_box",
+   "suite": "libero_ext",
+   "language": "put the cream cheese on the storage box",
+   "bddl_file": "S17_put_the_cream_cheese_on_the_storage_box.bddl",
+   "init_file": "S17_put_the_cream_cheese_on_the_storage_box.pruned_init"
+  },
+  {
+   "name": "S23_put_the_tomato_sauce_on_the_shelf_and_put_the_chocolate_pudding_on_the_plate",
+   "suite": "libero_ext",
+   "language": "put the tomato sauce on the shelf and put the chocolate pudding on the plate",
+   "bddl_file": "S23_put_the_tomato_sauce_on_the_shelf_and_put_the_chocolate_pudding_on_the_plate.bddl",
+   "init_file": "S23_put_the_tomato_sauce_on_the_shelf_and_put_the_chocolate_pudding_on_the_plate.pruned_init"
+  }
+ ]
+}

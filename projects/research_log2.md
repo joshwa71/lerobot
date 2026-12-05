@@ -754,11 +754,17 @@ libero_10, whose retention held, is built entirely from libero_90's scenes, obje
 - Sequence: 60 tasks, 30 from libero_90 and 30 from libero_ext, 27 of them two-step (27 is the most these constraints allow with an even mix), in a random order. Pretraining: 89 tasks, 59 from libero_90 and 30 from libero_ext.
 - Drawn at random among the splits that satisfy this (a MILP with a random objective and the counts fixed as constraints).
 
-**Datasets** (`scripts/datasets/build_libero_mix.py`): `libero_mix_s0_pre` and `libero_mix_s0_seq` keep the same 133-entry task table (libero_90's 73 instructions at 0–72, libero_ext's 60 at 73–132). Four libero_90 instructions that the dataset words as their file names are renamed to the env's wording, so a sequential task is trained and evaluated under one instruction.
+**Datasets** (`scripts/datasets/build_libero_mix.py`): `libero_mix_s0_pre` and `libero_mix_s0_seq` keep the same 133-entry task table (libero_90's 73 instructions at 0–72, libero_ext's 60 at 73–132). Four libero_90 instructions that the dataset words as their file names are renamed to the env's wording, so a sequential task is trained and evaluated under one instruction. *(Correction, 5 Dec 26: the libero_90 env gives the policy the file-name wording (LIBERO's task language comes from the file name), which the dataset already used; the rename changed the datasets to the wording inside the BDDL files. The sequential suite (`libero_mix_s0`, Entry 8) therefore gives each task its dataset instruction, so training and evaluation still match. Two pretraining tasks carry the BDDL wording; neither is evaluated.)*
 
 **Runs.** The pretraining stages of the paper cell, with libero_90 replaced by `libero_mix_s0_pre`:
 - stage 1 (`configs/mix_s0_base.sh`): `smolvla_base`, all weights, no memory, 50k steps, bs 32, as the libero_90 base;
 - warm-up, audit and A-phase (`configs/cell_s2_mix_s0.sh`): settings as `cell_s2_seq5`, with the audit on all 60 sequential tasks instead of libero_10's ten.
 
 The sequential stage needs support for a sequence that spans two env suites (libero_90 and libero_ext) before it can run.
+
+## Entry 8 - 5 Dec 26 (the first 20 sequential tasks of the coverage split)
+
+**Run `cell_s2_mix_s0_seq20`** (`configs/cell_s2_mix_s0_seq20.sh`): the first 20 tasks of the split's order (12 from libero_90, 8 from libero_ext, 13 two-step), from this split's own A-phase (`cell_s2_mix_s0`, Entry 7: the audit on all 60 sequential tasks passed the gate at every site). Settings as the libero_ext 20-task run (`cell_s2_ext20v6_rand1`): 5,000 steps per task, the in-run loss matrix, 20 in-run rollouts of the just-trained task, the full retention triangle at 25 episodes × 4 seeds; plus the hard veto at τ = 1 (agreed 3 Dec), and paired layouts (the LiberoEnv fix of 3 Dec).
+
+**Envs.** The 60 sequential tasks come from two LIBERO suites, so they are registered as one fused suite, `libero_mix_s0` (`src/lerobot/envs/libero_ext/suites/libero_mix_s0.json`, written by `scripts/libero_tasks/make_mix_suite.py`): the tasks in order (env id = position), each with its own BDDL and init-state files and its dataset's instruction, and a 520-step episode limit (libero_90's own is 400).
 

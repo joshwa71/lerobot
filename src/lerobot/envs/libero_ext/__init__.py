@@ -9,7 +9,10 @@ makes three additions to hf-libero at runtime, without changing the package:
 - on/off checks for LIBERO's faucet fixture, whose class has none (on: lever turned past ~35 degrees either way);
 - the ``libero_ext`` benchmark suite, read from ``suite.json`` beside this file. BDDL and init-state files live
   in ``files/``; each task's ``problem_folder`` is that absolute directory, so LIBERO's and lerobot's
-  ``<root>/<problem_folder>/<file>`` path joins resolve to it unchanged.
+  ``<root>/<problem_folder>/<file>`` path joins resolve to it unchanged;
+- fused suites, one per ``suites/<name>.json`` (scripts/libero_tasks/make_mix_suite.py): an ordered list of tasks
+  taken from libero_90 (problem folder ``libero_90``) and libero_ext (``files/``), each with the instruction its
+  training data uses, so a sequence that spans both runs as one suite (env id = position in the list).
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 FILES = HERE / "files"
 SUITE_JSON = HERE / "suite.json"
 SUITE_NAME = "libero_ext"
+SUITES_DIR = HERE / "suites"
 LIFT_CLEARANCE = 0.06  # m between the object's lowest point and the work surface
 FAUCET_ON, FAUCET_OFF = 0.6, 0.1  # |lever angle| in rad
 
@@ -176,4 +180,39 @@ def register() -> None:
                 self.n_tasks = len(self.tasks)
 
         benchmark.register_benchmark(LIBERO_EXT)
+    for path in sorted(SUITES_DIR.glob("*.json")):
+        _register_fused(benchmark, json.loads(path.read_text()))
     _registered = True
+
+
+def fused_suite_max_steps() -> dict[str, int]:
+    """{suite name: episode step limit} of the fused suites."""
+    return {
+        (spec := json.loads(p.read_text()))["name"]: int(spec["max_steps"])
+        for p in sorted(SUITES_DIR.glob("*.json"))
+    }
+
+
+def _register_fused(benchmark, spec: dict) -> None:
+    name = spec["name"]
+    folders = {"libero_90": "libero_90", "libero_ext": str(FILES)}
+    benchmark.task_maps[name] = {
+        t["name"]: benchmark.Task(
+            name=t["name"],
+            language=t["language"],
+            problem="Libero",
+            problem_folder=folders[t["suite"]],
+            bddl_file=t["bddl_file"],
+            init_states_file=t["init_file"],
+        )
+        for t in spec["tasks"]
+    }
+
+    def init(self, task_order_index: int = 0):
+        benchmark.Benchmark.__init__(self, task_order_index=task_order_index)
+        self.name = name
+        self.tasks = list(benchmark.task_maps[name].values())  # the spec's order: env id = position
+        self.n_tasks = len(self.tasks)
+
+    # LIBERO registers a suite under its class name, lower-cased
+    benchmark.register_benchmark(type(name.upper(), (benchmark.Benchmark,), {"__init__": init}))
