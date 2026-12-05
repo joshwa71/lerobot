@@ -768,3 +768,5 @@ The sequential stage needs support for a sequence that spans two env suites (lib
 
 **Envs.** The 60 sequential tasks come from two LIBERO suites, so they are registered as one fused suite, `libero_mix_s0` (`src/lerobot/envs/libero_ext/suites/libero_mix_s0.json`, written by `scripts/libero_tasks/make_mix_suite.py`): the tasks in order (env id = position), each with its own BDDL and init-state files and its dataset's instruction, and a 520-step episode limit (libero_90's own is 400).
 
+**Baseline: per-task LoRA specialists** (`configs/mix20_spec_r128_lr3e4.sh`) for the same 20 tasks: from this split's stage-1 base (memory-free), rank 128, α = r, 5,000 steps, LR 3e-4 → 3e-5 for every task (at 1e-3, 3 of the 20 libero_ext specialists diverged), each scored on its own env of `libero_mix_s0` at 25 episodes × seeds 1000 and 2000.
+
