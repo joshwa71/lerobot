@@ -770,3 +770,138 @@ The sequential stage needs support for a sequence that spans two env suites (lib
 
 **Baseline: per-task LoRA specialists** (`configs/mix20_spec_r128_lr3e4.sh`) for the same 20 tasks: from this split's stage-1 base (memory-free), rank 128, α = r, 5,000 steps, LR 3e-4 → 3e-5 for every task (at 1e-3, 3 of the 20 libero_ext specialists diverged), each scored on its own env of `libero_mix_s0` at 25 episodes × seeds 1000 and 2000.
 
+### Entry 8 results (8 Dec 26): 20-task coverage-split run, baselines, and diagnostics
+
+**Zero-shot floor** (`smolvla_mix_s0_base/stage1/050000`, 25 episodes × 4 paired seeds `1000..4000` on `libero_mix_s0` envs 0–19): **0.05%** (1 of 2,000 episodes; 0% on 19 of 20 tasks, 1.0% on env 12).
+
+**LoRA specialists** (`mix20_spec_r128_lr3e4`, all 20 tasks, 0 divergences, end loss 0.026–0.085, max grad norm 0.22–0.83): **81.4%** mean across the 20 tasks (libero_90 12 tasks: **90.3%**; libero_ext 8 tasks: **68.0%**).
+
+**Retention triangle (`cell_s2_mix_s0_seq20`, 20 of 20 rows, 25 episodes × 4 paired seeds per cell; columns = tasks `pos:env` in training order):**
+
+| row | 1:0 | 2:1 | 3:2 | 4:3 | 5:4 | 6:5 | 7:6 | 8:7 | 9:8 | 10:9 | 11:10 | 12:11 | 13:12 | 14:13 | 15:14 | 16:15 | 17:16 | 18:17 | 19:18 | 20:19 | prior mean |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 79 | | | | | | | | | | | | | | | | | | | | -- |
+| 2 | 79 | 94 | | | | | | | | | | | | | | | | | | | 79.0 |
+| 3 | 88 | 93 | 85 | | | | | | | | | | | | | | | | | | 90.5 |
+| 4 | 85 | 95 | 71 | 98 | | | | | | | | | | | | | | | | | 83.7 |
+| 5 | 86 | 92 | 76 | 99 | 89 | | | | | | | | | | | | | | | | 88.2 |
+| 6 | 89 | 97 | 79 | 97 | 92 | 91 | | | | | | | | | | | | | | | 90.8 |
+| 7 | 84 | 89 | 77 | 99 | 83 | 93 | 92 | | | | | | | | | | | | | | 87.5 |
+| 8 | 86 | 89 | 62 | 98 | 92 | 94 | 87 | 85 | | | | | | | | | | | | | 86.9 |
+| 9 | 85 | 91 | 71 | 99 | 93 | 95 | 95 | 86 | 94 | | | | | | | | | | | | 89.4 |
+| 10 | 85 | 95 | 58 | 100 | 90 | 93 | 92 | 81 | 91 | 28 | | | | | | | | | | | 87.2 |
+| 11 | 74 | 92 | 71 | 93 | 90 | 98 | 87 | 93 | 92 | 26 | 84 | | | | | | | | | | 81.6 |
+| 12 | 76 | 90 | 72 | 96 | 91 | 92 | 91 | 87 | 93 | 33 | 88 | 92 | | | | | | | | | 82.6 |
+| 13 | 71 | 87 | 68 | 98 | 91 | 96 | 84 | 96 | 88 | 25 | 91 | 96 | 100 | | | | | | | | 82.6 |
+| 14 | 75 | 86 | 73 | 98 | 85 | 94 | 89 | 95 | 88 | 25 | 91 | 92 | 97 | 76 | | | | | | | 83.7 |
+| 15 | 68 | 84 | 70 | 95 | 89 | 91 | 90 | 90 | 91 | 18 | 87 | 92 | 96 | 66 | 99 | | | | | | 80.5 |
+| 16 | 60 | 86 | 65 | 92 | 90 | 94 | 90 | 87 | 85 | 20 | 90 | 95 | 92 | 67 | 100 | 52 | | | | | 80.9 |
+| 17 | 71 | 86 | 66 | 97 | 93 | 93 | 84 | 95 | 90 | 18 | 90 | 95 | 94 | 69 | 95 | 55 | 94 | | | | 80.7 |
+| 18 | 82 | 82 | 60 | 97 | 92 | 89 | 86 | 95 | 84 | 21 | 88 | 91 | 96 | 68 | 98 | 57 | 0 | 86 | | | 75.6 |
+| 19 | 74 | 84 | 60 | 94 | 95 | 92 | 88 | 97 | 83 | 14 | 88 | 95 | 97 | 60 | 98 | 56 | 0 | 87 | 70 | | 75.7 |
+| 20 | 68 | 77 | 66 | 92 | 93 | 91 | 83 | 96 | 58 | 18 | 84 | 97 | 94 | 62 | 100 | 50 | 1 | 84 | 69 | 96 | 72.8 |
+
+**Summary numbers (4 paired seeds):**
+- **Acquisition (diagonal, all 20 tasks):** **84.2%** vs LoRA specialists **81.4%** (+2.8; in-run 20-episode rollouts 82.8%). No acquisition saturation across positions (first 10 tasks just-trained MSE 0.0924, last 10 0.1022, slope +0.00035/position; tasks 17–20 diagonal 94, 86, 70, 96 vs specialists 92, 94, 42, 94).
+- **Retention:**
+  - Row 10 (first 9 prior tasks): **87.2%** vs diagonal 89.7% (**−2.4 points**).
+  - Row 17 (prior tasks 1–16, before mirror-twin task 18): **80.7%** vs diagonal 83.6% (**−2.9 points**; per-seed −1.5 to −5.5).
+  - Row 20 (all 19 prior tasks): **72.8%** vs diagonal 83.6% (**−10.8 points / −13% relative**; per-seed −8.4 to −12.4; all 20 tasks at row 20 = **74.0%**).
+  - Row 20 excluding env 16 (`94 → 1`, −93 points, accounting for −4.9 of the −10.8 point mean drop): **76.8%** vs diagonal 83.0% (**−6.2 points / −7.5% relative**; per-seed −3.6 to −8.2).
+
+**Per-task summary (diagonal → row 20, paired McNemar over 100 episodes):**
+
+| pos | env (ds) | suite | type | spec | diag | final | diff | +g/-l | p | drift % |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0 (113) | libero_ext | 2-step | 82 | 79 | 68 | −11 | +17/−28 | 0.135 | +23.3 |
+| 2 | 1 (57) | libero_90 | 1-step | 94 | 94 | 77 | −17 | +4/−21 | 0.001 | +126.6 |
+| 3 | 2 (116) | libero_ext | 2-step | 72 | 85 | 66 | −19 | +10/−29 | 0.003 | +19.8 |
+| 4 | 3 (62) | libero_90 | 2-step | 98 | 98 | 92 | −6 | +2/−8 | 0.109 | +88.4 |
+| 5 | 4 (77) | libero_ext | 2-step | 92 | 89 | 93 | +4 | +11/−7 | 0.481 | +28.2 |
+| 6 | 5 (52) | libero_90 | 2-step* | 90 | 91 | 91 | 0 | +9/−9 | 1.000 | +88.9 |
+| 7 | 6 (25) | libero_90 | 1-step | 94 | 92 | 83 | −9 | +4/−13 | 0.049 | +96.5 |
+| 8 | 7 (106) | libero_ext | 1-step | 84 | 85 | 96 | +11 | +14/−3 | 0.013 | +39.9 |
+| 9 | 8 (41) | libero_90 | 1-step | 84 | 94 | 58 | −36 | +2/−38 | 0.000 | +68.8 |
+| 10 | 9 (132) | libero_ext | 2-step | 36 | 28 | 18 | −10 | +10/−20 | 0.099 | +50.4 |
+| 11 | 10 (127) | libero_ext | 2-step | 68 | 84 | 84 | 0 | +16/−16 | 1.000 | +18.8 |
+| 12 | 11 (22) | libero_90 | 1-step | 88 | 92 | 97 | +5 | +7/−2 | 0.180 | +86.8 |
+| 13 | 12 (63) | libero_90 | 2-step | 80 | 100 | 94 | −6 | +0/−6 | 0.031 | +59.5 |
+| 14 | 13 (67) | libero_90 | 2-step | 78 | 76 | 62 | −14 | +13/−27 | 0.038 | +25.7 |
+| 15 | 14 (12) | libero_90 | 2-step | 98 | 99 | 100 | +1 | +1/−0 | 1.000 | +15.0 |
+| 16 | 15 (74) | libero_ext | 2-step | 68 | 52 | 50 | −2 | +24/−26 | 0.888 | +5.4 |
+| 17 | 16 (43) | libero_90 | 2-step | 92 | 94 | 1 | −93 | +0/−93 | 0.000 | +199.8 |
+| 18 | 17 (59) | libero_90 | 2-step | 94 | 86 | 84 | −2 | +10/−12 | 0.832 | +9.1 |
+| 19 | 18 (81) | libero_ext | 1-step | 42 | 70 | 69 | −1 | +20/−21 | 1.000 | +1.3 |
+| 20 | 19 (10) | libero_90 | 1-step | 94 | 96 | 96 | -- | -- | -- | 0.0 |
+
+*\*Env 5 (`KITCHEN_SCENE8_put_the_right_moka_pot_on_the_stove`) is tagged `two_step: true` in `coverage_split_s0.json` because its BDDL `(:goal)` has two atoms, but `(Turnon flat_stove_1)` is already true in `(:init)`. Both raw and operational counts are shown below.*
+
+**Breakdown by suite and task type (earlier tasks 1–19):**
+
+| Group | n | Specialist | Just trained | Final | Change | Relative | Loss drift |
+|---|---|---|---|---|---|---|---|
+| All earlier | 19 | 80.7 | 83.6 | 72.8 | −10.8 | −13% | +55.4% |
+| libero_ext | 8 | 68.0 | 71.5 | 68.0 | −3.5 | −5% | +23.4% |
+| libero_ext one-step | 2 | 63.0 | 77.5 | 82.5 | +5.0 | +6% | +20.6% |
+| libero_ext two-step | 6 | 69.7 | 69.5 | 63.2 | −6.3 | −9% | +24.3% |
+| libero_90 | 11 | 90.0 | 92.4 | 76.3 | −16.1 | −17% | +78.6% |
+| libero_90 excl. env 16 | 10 | 89.8 | 92.2 | 83.8 | −8.4 | −9% | +66.5% |
+| Operational one-step (incl. env 5) | 7 | 82.3 | 88.3 | 81.6 | −6.7 | −8% | +72.7% |
+| Operational two-step (excl. env 5) | 12 | 79.8 | 80.8 | 67.7 | −13.2 | −16% | +45.3% |
+| Operational two-step excl. env 16 | 11 | 78.7 | 79.6 | 73.7 | −5.9 | −7% | +31.2% |
+
+**Routing, protection, leak, and write exposure (`ext_memory_stats.py`, `ext_veto.py`, `ext_leak.py`, `ext_bleed.py`, `ext_routing_summary.py`):**
+- **Core leak:** **0.00%** on every row (19/19 rows with `--protect_hard_u=1.0`). Verified directly in checkpoint safetensors via `ext_displacement.py`: core slot displacement is **0.0%** across every single tested boundary, including 18 tasks later (`010000 → 100000`).
+- **Protection and saturation:** mean core size 2.14% of a 65,536-slot table (VLM 2.27%, expert 2.05%; vs 2.6% on `ext20`); pairwise core overlap `m = 0.038` (VLM 0.044, expert 0.033; vs 0.046 on `ext20`); protected table share at K = 20 is **29.6% VLM / 29.1% expert** (vs 30%/39% on `ext20`); writable core share `ω_20 = 0.575` (VLM 0.518, expert 0.622; vs 0.47 on `ext20`), with a single local dip at mirror-twin task 18 (`ω_18 = 0.382`). Veto scan table lock at K = 10/16/20: `τ = 1.00`: 16%/23%/29%; `τ = 0.50`: 30%/41%/50%; `τ = 0.25`: 47%/60%/70%.
+- **Routing overlap (weighted IoU):** **0.0483** across all 20 tasks (VLM 0.0475, expert 0.0489; first 10 tasks: 0.0413; vs 0.0569 on `libero_10` and 0.0570 on `ext20`). Slots read by ≥ 15 of 20 tasks: VLM 482–5,088 (`V5`–`V13`), expert 26,197–64,447 (`E4` 26,197, `E6` 38,947, `E8` 55,328, `E10` 56,414, `E12` 63,618, `E14` 64,447).
+- **Write exposure (union of later writes on earlier tasks 1–19):** **26.9%** all (core 0.0%, mid 13.5%, tail 13.4%; VLM 31.5% = 0.0/19.4/12.1; expert 23.1% = 0.0/8.6/14.4; first 10 tasks: 18.9%; vs 43.2% on `ext20` and 23.7% on `libero_10`).
+- **Loss drift and correlations:** mean loss drift **+55.4%** (median +39.9%, slope +1.34%/task after; libero_90 +78.6%, libero_ext +23.4%). Across the 19 earlier tasks: `r(write exposure, loss drift) = +0.50`, `r(write exposure, success change) = −0.15`, `r(loss drift, success change) = −0.69` (**−0.23** excluding env 16; **−0.19** excluding env 16 and env 8). Across the 190 `(earlier, later)` pairs: bleed mean 0.016, median 0.014, max 0.129 (`16 ← 17`), `r(bleed, one-row drop) = −0.69` (**−0.24** excluding `16 ← 17`; **−0.14** excluding `16 ← 17` and `8 ← 19`).
+- **Top one-row drops (paired across 4 seeds, 100 episodes):** `e16 ← e17` (`94 → 0`, −94, `p < 1e-4`, bleed 0.129 rank 1/3, wIoU VLM 0.600 / expert 0.587), `e8 ← e19` (`83 → 58`, −25, `p < 1e-4`, bleed 0.060 rank 1/11, wIoU 0.145 / 0.106), `e2 ← e7` (`77 → 62`, −15, `p = 0.036`, bleed 0.044 rank 1/17, wIoU 0.102 / 0.120), `e2 ← e3` (`85 → 71`, −14, `p = 0.016`, bleed 0.002 rank 17/17, wIoU 0.031 / 0.042; bounced back to 76–79 on rows 5–6), `e2 ← e9` (`71 → 58`, −13, `p = 0.029`). Same-scene compatible pairs absorbed comparable exposure with negligible rollout loss (e.g. `KITCHEN_SCENE10` `e3 ← e14`: wIoU 0.257 / 0.177, exposure 17.3%, −3 points `98 → 95 → 97`; `KITCHEN_SCENE4` `e11 ← e13`: wIoU 0.126 / 0.101, exposure 16.6%, −4 points `96 → 92 → 95`).
+
+**Causal value swaps, displacement, handover, and action probes (desk PC, 100 pinned episodes per condition, seed 1000, `n_action_steps=10`; `ext_value_swap.py`, `ext_displacement.py`, `ext_action_probe.py`):**
+
+1. **Pair 1 — exact mirror-twin collision `e16 ← e17` (`085000 → 090000`):** `e16` (*stack the left bowl on the right bowl and place them in the tray*) and `e17` (*stack the right bowl on the left bowl and place them in the tray*) share `LIVING_ROOM_SCENE4` and are exact word permutations (`VLM wIoU 0.600`, `expert wIoU 0.587`). Slot displacement on `e16`: core **0.0%**, shoulder **32.1%**, tail **33.5%**, all **16.2%** (other 8 tasks: shoulder 7.0–12.7%, all 4.3–6.9%).
+
+   | Condition (`085000 → 090000`, env 16) | Success / 100 | McNemar p vs before | Mean grasp `y` (m) | Grasp L / Mid / R | Mean `init_dy` (20 steps) |
+   |---|---|---|---|---|---|
+   | `before` (`085000`) | 91 | -- | −0.187 ± 0.011 | 100 / 0 / 0 | −9.41 |
+   | `before` + `VLM tail+unread` from after | 78 | 0.019 | −0.180 ± 0.013 | 100 / 0 / 0 | −8.54 |
+   | `before` + `VLM mid` from after | 64 | < 0.001 | −0.167 ± 0.021 | 100 / 0 / 0 | −8.32 |
+   | `before` + `expert mid` from after | 55 | < 0.001 | −0.165 ± 0.017 | 100 / 0 / 0 | −7.07 |
+   | `before` + `expert tail+unread` from after | 44 | < 0.001 | −0.151 ± 0.021 | 100 / 0 / 0 | −6.50 |
+   | `after`, expert restored (= VLM mid+tail) | 34 | < 0.001 | −0.145 ± 0.022 | 100 / 0 / 0 | −7.29 |
+   | `after`, all `mid` restored (`τ = 0.25`) | 10 | < 0.001 (0.002 vs after) | −0.115 ± 0.034 | 96 / 4 / 0 | −5.25 |
+   | `after`, all `tail+unread` restored | 2 | < 0.001 (0.50 vs after) | −0.116 ± 0.027 | 98 / 2 / 0 | −5.80 |
+   | `after`, VLM restored (= expert mid+tail) | 0 | < 0.001 | −0.075 ± 0.039 | 69 / 31 / 0 | −3.84 |
+   | `after` (`090000`, all 4 bands) | 0 | < 0.001 | 0.000 ± 0.018 | 1 / 99 / 0 | −1.36 |
+   | `after` + `HAND_STEPS=40` from `before` (weights untouched) | **51** | < 1e-15 vs after | -- | -- | -- |
+
+   *The initial 20-step lateral action shifts (`before` −9.41 → `after` −1.36, Δ = +8.05) sum nearly linearly across the four single-band injections (`VLM tail` +0.87, `VLM mid` +1.09, `expert mid` +2.34, `expert tail` +2.91; sum +7.21). `after` grasps empty air dead center (`y = 0.000 ± 0.018 m`, 99/100 within `±0.05 m`) rather than switching to the right bowl.*
+   - **Per-table single injections into `before` (100 episodes each):** `V5+7` **60/100** (−31, `p = 1.2e-7`, `dy = +1.6 cm`), `E8+10` **75/100** (−16, `p = 0.0025`, `dy = +1.7 cm`), `E4+6` **78/100** (−13, `p = 0.011`, `dy = +1.2 cm`), `E14` **82/100** (−9, `p = 0.078`, `dy = +0.4 cm`), `V13` **87/100** (−4, `p = 0.48`, `dy = +0.1 cm`), `V9+11` **88/100** (−3, `p = 0.61`, `dy = +0.9 cm`), `E12` **92/100** (+1, `p = 1.0`, `dy = +0.5 cm`). Sum of single-table `dy` (+6.4 cm) is 2.9× smaller than combined `after` (+18.7 cm).
+   - **Action probes (`ext_action_probe.py`, `libero_90` task 43):** Demo `offsets` `D(after, before)` peaks 3.5–4.2× at the start-state fork (`t = 0`: 0.116, `t = 5`: 0.236, `t = 10`: **0.294**, `t = 20`: 0.117, `t = 40`: 0.083, `t = 80`: 0.070, `t = 160`: 0.097); clean demo MSE 0.089 → 0.197 (`first10` 0.042 → 0.158). On 25-episode harvested rollouts (1,132 states), `before`-rollout states peak at `c1 = 0.288` (`c0 = 0.095`, `c2..c10 = 0.021–0.109`), while `after` off-trail states reach `0.372–0.582` across `c6..c20` (demo 0.125).
+
+2. **Pair 2 — moderate-overlap single-row conflict `e8 ← e19` (`095000 → 100000`):** `e8` (*put the red mug on the plate*) ← `e19` (*put the yellow and white mug on the right plate*; wIoU VLM 0.145 / expert 0.106). Slot displacement on `e8`: core **0.0%**, shoulder **19.1%**, tail **20.1%**, all **9.6%** (vs 3.3–7.0% for 17 other tasks; `e1` also 9.6%).
+   - **100-ep paired swaps & handover:** `before` **86**, `after` **58** (+8/−36, `p = 2.5e-5`), `after_expert` **89** (`p = 3.4e-7` vs after; `p = 0.63` vs before), `after_vlm` **79** (`p = 1.0e-4` vs after; `p = 0.21` vs before), `after_all_mid` **80** (`p = 5.9e-5` vs after; `p = 0.33` vs before), `after_all_tail` **87** (`p = 1.1e-6` vs after; `p = 1.00` vs before), `after_hand40` (untouched `100000` with first 40 actions from `before`) **95** (`p = 7.8e-10` vs after; `p = 0.012` vs before).
+   - **Kinematics and action probes:** On the 36 lost episodes, initial action bias `(+0.074, +0.054, +0.007)` shifts grasp position by `+5.5 cm X, +3.6 cm Y` (`(-0.207, +0.059) → (-0.152, +0.095)`), causing missed mug grasps and reopen/retry loops (34/36); kept episodes shift in the same direction (`-0.204 → -0.181`) while staying inside the grasp rim. Demo `offsets` `D`: `{0: 0.011, 5: 0.018, 10: 0.014, 20: 0.004, 40: 0.014, 80: 0.006, 160: 0.031}`; clean demo MSE 0.066 → 0.075. On 25-episode harvested rollouts (894 states), `before` states match demo (`c0..c4 = 0.003–0.014`, demo 0.010), while `after` states spike at `c4 = 0.031` and remain 0.019–0.049 across `c7..c48`.
+
+3. **Pair 3 (`e2 ← e7`, `035000 → 040000`) and low-bleed control (`e2 ← e3`, `015000 → 020000`):**
+   - `e2 ← e7` (libero_ext 2-step ramekin ← 1-step ramekin; bleed 0.044 rank 1/17; displacement core 0.0%, shoulder 21.9%, tail 29.9%, all 11.7% vs 6.5–8.2% other tasks): reproduces (`before` **79**, `after` **65**, +12/−26, `p = 0.034`), with symmetric tower contributions (`after_expert` **70**, `after_vlm` **70**, matching VLM 11.9% / expert 12.0% exposure). Demo `offsets` `D`: `{0: 0.016, 5: 0.002, 10: 0.002, 20: 0.003, 40: 0.011, 80: 0.004, 160: 0.021}`; clean demo MSE 0.133 → 0.136.
+   - `e2 ← e3` (bleed 0.002 rank 17/17, exposure 1.3%, shoulder displacement 3.8%): did not reproduce (`before` **66**, `after` **80**, +25/−11, `p = 0.029`).
+
+4. **18-task cumulative drift on `e1` (`010000 → 100000`, *put the white bowl to the right of the plate*, +126.6% MSE drift):**
+   - Slot displacement over 18 subsequent tasks (90,000 steps): 90.1–95.1% of table slots moved (mean relative movement 3.9–4.4× in expert tables, 4.3–11.2× in VLM tables); for `e1` (`ds 57`), core **0.0%**, shoulder **187.6%**, tail **501.4%**, all **125.2%** (`e0`: core 0.0%, shoulder 176.2%, tail 513.4%, all 121.9%).
+   - **100-ep paired swaps:** `before` **91**, `after` **82** (+4/−13, `p = 0.049`), `after_expert` **92** (`p = 0.041` vs after; `p = 1.0` vs before), `after_vlm` **74** (`p = 0.096` vs after; `p = 0.0015` vs before), `after_all_mid` (`τ = 0.25`) **78** (`p = 0.52` vs after; `p = 0.019` vs before), `after_all_tail` **92** (`p = 0.041` vs after; `p = 1.0` vs before). Demo `offsets` `D`: `{0: 0.031, 5: 0.029, 10: 0.021, 20: 0.015, 40: 0.016, 80: 0.017, 160: 0.055}`; clean demo MSE 0.094 → 0.105 (`first10` 0.031 → 0.054).
+
+**Pretraining retention after 20 sequential tasks (unprotected pretraining slots, 16 verified pretraining tasks from `coverage_split_s0.json`: 8 `libero_90` ids `[0,15,25,34,45,54,62,75]` + 8 `libero_ext` ids `[2,9,13,19,30,35,39,44]`; 25 episodes × 2 paired seeds `1000, 2000`):**
+
+| Group | n | `stage1_050000` (no mem) | `aphase_010000` (pre-seq) | `seq_100000` (post-20) | `aphase → seq` | McNemar p |
+|---|---|---|---|---|---|---|
+| All pretraining | 16 | 81.8% | 83.0% | 50.9% | −32.1 (+13/−270) | 1.2e-63 |
+| libero_90 pretraining | 8 | 88.2% | 89.5% | 64.8% | −24.8 (+6/−105) | 1.8e-24 |
+| libero_ext pretraining | 8 | 75.2% | 76.5% | 37.0% | −39.5 (+7/−165) | 2.7e-40 |
+
+- Per-task `aphase → seq_100000` ranged from no loss (`libero_90` id 0: 100 → 100, id 15: 98 → 98; `libero_ext` id 39: 100 → 98) to large drops (`libero_ext` id 44: 100 → 26, id 2: 74 → 0, id 19: 68 → 6; `libero_90` id 62 in `LIVING_ROOM_SCENE4`: 80 → 24, id 75: 50 → 0).
+- Tower-swap attribution restoring `aphase_010000` into `seq_100000` (50 pinned episodes each): on `libero_ext` id 44 (scene `S20`, absent from `seq`), `aphase` 50/50 → `seq100k` 11/50, expert restored **36/50** (+26/−1, `p = 4.2e-7`), VLM restored 10/50 (`p = 1.0`); on `libero_90` id 62 (same scene as `e16`/`e17`), `aphase` 38/50 → `seq100k` 12/50, expert restored 10/50 (`p = 0.80`), VLM restored 9/50 (`p = 0.61`).
+- Also scored 16 held-out tasks from the remaining sequence pool (`libero_mix_s0` envs `20..59`, 50 episodes/task): `stage1` 6.6%, `aphase` 7.0%, `seq100k` 1.1% (−5.9, `p = 6.4e-11`), driven by the two tasks with nonzero zero-shot transfer (`env 37` `KITCHEN_SCENE4` bottom drawer: 64 → 66 → 0%; `env 20` `LIVING_ROOM_SCENE3` ketchup in tray: 36 → 44 → 16%).
+
+

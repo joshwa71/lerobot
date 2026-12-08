@@ -39,10 +39,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mem", required=True)
     ap.add_argument("--order", required=True)
+    ap.add_argument("--ds_to_env", default=None, help="JSON dict mapping dataset task_index -> LIBERO env id")
     ap.add_argument("--n_slots", type=int, default=65536)
     ap.add_argument("--top", type=int, default=12)
     a = ap.parse_args()
     order = json.loads(a.order)
+    ds_to_env = {int(k): int(v) for k, v in json.loads(a.ds_to_env).items()} if a.ds_to_env else None
+    env_of = (lambda t: ds_to_env[t]) if ds_to_env else (lambda t: t)
+    label_of = (lambda t: f"{env_of(t)}/ds{t}") if ds_to_env else (lambda t: f"{t}")
     n = len(order)
     data = [
         load(os.path.join(a.mem, "memory_by_task", f"memory_usage_task_{t}.json"), t, a.n_slots)
@@ -69,8 +73,8 @@ def main():
             for seed, v in by_seed.items():
                 rows.setdefault(r, {}).setdefault(int(env), {})[int(seed)] = float(v["pc"])
 
-    def cell(r, e):
-        v = rows.get(r, {}).get(e)
+    def cell(r, t):
+        v = rows.get(r, {}).get(env_of(t))
         return mean(v.values()) if v else None
 
     pairs = []
@@ -100,14 +104,14 @@ def main():
         later = [bleed[i, jj] for jj in range(i + 1, n) if not np.isnan(bleed[i, jj])]
         rank = 1 + sum(x > bl for x in later)
         print(
-            f"| {order[i]} ({i + 1}) | {order[j]} ({j + 1}) | {cell(j, order[i]):.0f} -> {cell(j + 1, order[i]):.0f} | "
+            f"| {label_of(order[i])} ({i + 1}) | {label_of(order[j])} ({j + 1}) | {cell(j, order[i]):.0f} -> {cell(j + 1, order[i]):.0f} | "
             f"{bl:.3f} | {rank} of {len(later)} |"
         )
     print("\nLargest bleed:\n")
     print("| earlier task (k) | later task (k) | bleed | success change at that row |")
     print("|---|---|---|---|")
     for bl, d, i, j in sorted(pairs, key=lambda p: -p[0])[: a.top]:
-        print(f"| {order[i]} ({i + 1}) | {order[j]} ({j + 1}) | {bl:.3f} | {d:+.0f} |")
+        print(f"| {label_of(order[i])} ({i + 1}) | {label_of(order[j])} ({j + 1}) | {bl:.3f} | {d:+.0f} |")
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ BS = 16
 
 
 class Probe:
-    def __init__(self, path, root, repo="libero_ext_v6", k=2):
+    def __init__(self, path, root=None, repo="libero_ext_v6", k=2):
         self.k = k
         self.cfg = PreTrainedConfig.from_pretrained(path)
         self.cfg.pretrained_path, self.cfg.device = path, "cuda"
@@ -55,18 +55,20 @@ class Probe:
                 "rename_observations_processor": {"rename_map": RENAME},
             },
         )
-        with open(os.path.join(root, "meta", "info.json")) as f:
-            fps = json.load(f)["fps"]
-        self.ds = LeRobotDataset(
-            repo, root=root, delta_timestamps={"action": [i / fps for i in range(self.cfg.chunk_size)]}
-        )
-        cols = self.ds.hf_dataset.with_format(None).select_columns(
-            ["task_index", "episode_index", "frame_index"]
-        )
-        self.table = cols.to_pandas().reset_index(names="row")  # never index the image columns
-        self.std = torch.as_tensor(
-            np.array(self.ds.meta.stats["observation.state"]["std"]), dtype=torch.float32
-        )
+        self.ds, self.table, self.std = None, None, None
+        if root:
+            with open(os.path.join(root, "meta", "info.json")) as f:
+                fps = json.load(f)["fps"]
+            self.ds = LeRobotDataset(
+                repo, root=root, delta_timestamps={"action": [i / fps for i in range(self.cfg.chunk_size)]}
+            )
+            cols = self.ds.hf_dataset.with_format(None).select_columns(
+                ["task_index", "episode_index", "frame_index"]
+            )
+            self.table = cols.to_pandas().reset_index(names="row")  # never index the image columns
+            self.std = torch.as_tensor(
+                np.array(self.ds.meta.stats["observation.state"]["std"]), dtype=torch.float32
+            )
 
     def chunks(self, batch, n, seed):
         out = []
@@ -106,7 +108,7 @@ def parse_ckpt(s):
 
 def demo(a):
     name, path = parse_ckpt(a.ckpt)
-    p = Probe(path, a.root, k=a.seeds)
+    p = Probe(path, a.root, repo=a.repo, k=a.seeds)
     rows = {}
     rng = np.random.default_rng(0)
     for t in a.tasks:
@@ -135,7 +137,7 @@ def demo(a):
 
 def offsets(a):
     _, path = parse_ckpt(a.ckpt)
-    p = Probe(path, a.root, k=a.seeds)
+    p = Probe(path, a.root, repo=a.repo, k=a.seeds)
     want = []
     for t in a.tasks:
         for e, g in p.table[p.table.task_index == t].groupby("episode_index"):
@@ -150,13 +152,16 @@ def offsets(a):
 
 def rollouts(a):
     _, path = parse_ckpt(a.ckpt)
-    p = Probe(path, a.root, k=a.seeds)
-    rng = np.random.default_rng(1)
-    pool = p.table.row[p.table.task_index == a.tasks[0]].to_numpy()
-    demo_rows = rng.choice(pool, min(a.n, len(pool)), replace=False)
-    pr, _ = p.frames(demo_rows, 91_000)
-    uids, chunks = [f"demo|{i}" for i in range(len(demo_rows))], [pr[:, :, :10]]
-    env_pre, _ = make_env_pre_post_processors(env_cfg=LiberoEnv(task="libero_ext"), policy_cfg=p.cfg)
+    use_demo = bool(a.root) and a.n > 0 and bool(a.tasks)
+    p = Probe(path, a.root if use_demo else None, repo=a.repo, k=a.seeds)
+    uids, chunks = [], []
+    if use_demo:
+        rng = np.random.default_rng(1)
+        pool = p.table.row[p.table.task_index == a.tasks[0]].to_numpy()
+        demo_rows = rng.choice(pool, min(a.n, len(pool)), replace=False)
+        pr, _ = p.frames(demo_rows, 91_000)
+        uids, chunks = [f"demo|{i}" for i in range(len(demo_rows))], [pr[:, :, :10]]
+    env_pre, _ = make_env_pre_post_processors(env_cfg=LiberoEnv(task=a.env_task), policy_cfg=p.cfg)
     states = []
     for spec in a.harvest:
         name, d = parse_ckpt(spec)
@@ -218,7 +223,8 @@ def main():
         s = sub.add_parser(name)
         s.add_argument("--ckpt", required=True, help="name=pretrained_model dir")
         s.add_argument("--root", default="outputs/libero_ext_v6")
-        s.add_argument("--tasks", type=ints, required=True)
+        s.add_argument("--repo", default="libero_ext_v6")
+        s.add_argument("--tasks", type=ints, required=(name != "rollouts"), default=[])
         s.add_argument("--out", required=True)
         s.add_argument("--n", type=int, default=96)
         s.add_argument("--seeds", type=int, default=2)
@@ -227,6 +233,7 @@ def main():
         if name == "offsets":
             s.add_argument("--offsets", type=ints, default=[0, 5, 10, 20, 40, 80, 160])
         if name == "rollouts":
+            s.add_argument("--env_task", default="libero_ext")
             s.add_argument("--harvest", action="append", required=True, help="name=harvest dir (repeatable)")
         s.set_defaults(fn=fn)
     r = sub.add_parser("report")

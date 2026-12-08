@@ -44,18 +44,22 @@ def fmt(x, w=5):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mem", required=True)
-    ap.add_argument("--order", required=True, help="JSON list of env ids in training order")
+    ap.add_argument("--order", required=True, help="JSON list of task ids in training order (env ids, or dataset ids with --ds_to_env)")
+    ap.add_argument("--ds_to_env", default=None, help="JSON dict mapping dataset task_index -> LIBERO env id")
     ap.add_argument("--spec", default=None)
     ap.add_argument("--naive", default=None)
     a = ap.parse_args()
     order = json.loads(a.order)
+    ds_to_env = {int(k): int(v) for k, v in json.loads(a.ds_to_env).items()} if a.ds_to_env else None
+    env_of = (lambda t: ds_to_env[t]) if ds_to_env else (lambda t: t)
+    label_of = (lambda t: f"{env_of(t)} ({t})") if ds_to_env else (lambda t: f"{t}")
     K = len(order)
     rows = load_rows(os.path.join(a.mem, "tri"))
     done = sorted(rows)
     seeds_per_row = {r: len({s for e in rows[r].values() for s in e}) for r in done}
 
-    def cell(r, env):
-        by_seed = rows.get(r, {}).get(env)
+    def cell(r, t):
+        by_seed = rows.get(r, {}).get(env_of(t))
         return mean(by_seed.values()) if by_seed else None
 
     print(
@@ -66,7 +70,7 @@ def main():
     print(
         "Row k = the checkpoint after task k; columns = tasks in training order; success %, mean over seeds.\n"
     )
-    print("| row | " + " | ".join(f"{j + 1}:{e}" for j, e in enumerate(order)) + " | prior mean |")
+    print("| row | " + " | ".join(f"{j + 1}:{env_of(e)}" for j, e in enumerate(order)) + " | prior mean |")
     print("|---" * (K + 2) + "|")
     for r in done:
         vals = [cell(r, e) if j < r else None for j, e in enumerate(order)]
@@ -85,6 +89,8 @@ def main():
     )
     inrun = {}
     p = os.path.join(a.mem, "seq", "eval", "current_task_rollouts.jsonl")
+    if not os.path.exists(p):
+        p = os.path.join(a.mem, "eval", "current_task_rollouts.jsonl")
     if os.path.exists(p):
         for line in open(p):
             d = json.loads(line)
@@ -112,12 +118,13 @@ def main():
     )
     print("|---|---|---|---|---|---|---|---|")
     for j, e in enumerate(order):
+        ev = env_of(e)
         lr = cell(last, e) if last and j < last else None
         dg = diag.get(e)
         dd = (lr - dg) if (lr is not None and dg is not None and j + 1 < (last or 0)) else None
         print(
-            f"| {j + 1} | {e} | {fmt(inrun.get(e)).strip()} | {fmt(dg).strip()} | {fmt(lr).strip()} | "
-            f"{fmt(dd).strip()} | {fmt(spec.get(e)).strip()} | {fmt(drift.get(e)).strip()} |"
+            f"| {j + 1} | {label_of(e)} | {fmt(inrun.get(ev)).strip()} | {fmt(dg).strip()} | {fmt(lr).strip()} | "
+            f"{fmt(dd).strip()} | {fmt(spec.get(ev)).strip()} | {fmt(drift.get(e)).strip()} |"
         )
     n_prev = [e for j, e in enumerate(order) if last and j + 1 < last]
     print("\n## Summary\n")
@@ -129,16 +136,16 @@ def main():
             f"{fmt(m([diag[e] for e in n_prev]))}"
         )
     if inrun:
-        both = [e for e in inrun if diag.get(e) is not None]
+        both = [e for e in order if env_of(e) in inrun and diag.get(e) is not None]
         print(
             f"- in-run rollouts mean {fmt(m(list(inrun.values())))} over {len(inrun)} tasks; on the {len(both)} with a "
-            f"diagonal: in-run {fmt(m([inrun[e] for e in both]))} vs diagonal {fmt(m([diag[e] for e in both]))}"
+            f"diagonal: in-run {fmt(m([inrun[env_of(e)] for e in both]))} vs diagonal {fmt(m([diag[e] for e in both]))}"
         )
     if spec:
-        sh = [e for e in spec if diag.get(e) is not None]
+        sh = [e for e in order if env_of(e) in spec and diag.get(e) is not None]
         print(
             f"- specialists mean {fmt(m(list(spec.values())))} over {len(spec)} tasks; on the {len(sh)} with a diagonal: "
-            f"specialist {fmt(m([spec[e] for e in sh]))} vs diagonal {fmt(m([diag[e] for e in sh]))}"
+            f"specialist {fmt(m([spec[env_of(e)] for e in sh]))} vs diagonal {fmt(m([diag[e] for e in sh]))}"
         )
     if drift:
         print(

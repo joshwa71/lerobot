@@ -57,6 +57,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mem", required=True)
     ap.add_argument("--order", required=True)
+    ap.add_argument("--ds_to_env", default=None, help="JSON dict mapping dataset task_index -> LIBERO env id")
     ap.add_argument("--prior_mem", default=None)
     ap.add_argument(
         "--first_task", type=int, default=1, help="1-based position of the first task trained in --mem"
@@ -64,6 +65,9 @@ def main():
     ap.add_argument("--n_slots", type=int, default=65536)
     a = ap.parse_args()
     order = json.loads(a.order)
+    ds_to_env = {int(k): int(v) for k, v in json.loads(a.ds_to_env).items()} if a.ds_to_env else None
+    env_of = (lambda t: ds_to_env[t]) if ds_to_env else (lambda t: t)
+    label_of = (lambda t: f"{env_of(t)}/ds{t}") if ds_to_env else (lambda t: f"{t}")
     n = len(order)
     src = [a.mem if k + 1 >= a.first_task else a.prior_mem for k in range(n)]
     data = [
@@ -106,22 +110,25 @@ def main():
         leak = 100 * inn / ev
         ch = []
         for i in range(j):
-            p, q = rows.get(j, {}).get(order[i], {}), rows.get(j + 1, {}).get(order[i], {})
+            p, q = rows.get(j, {}).get(env_of(order[i]), {}), rows.get(j + 1, {}).get(env_of(order[i]), {})
             sd = sorted(set(p) & set(q))
             if sd:
                 ch.append(mean(q[s] - p[s] for s in sd))
         if ch:
             xs.append(leak)
             ys.append(mean(ch))
-            print(f"| {j + 1} | {order[j]} | {leak:.2f}% | {mean(ch):+.1f} | {min(ch):+.0f} |")
+            print(f"| {j + 1} | {label_of(order[j])} | {leak:.2f}% | {mean(ch):+.1f} | {min(ch):+.0f} |")
         else:
-            print(f"| {j + 1} | {order[j]} | {leak:.2f}% | -- | -- |")
+            print(f"| {j + 1} | {label_of(order[j])} | {leak:.2f}% | -- | -- |")
     if len(xs) > 2:
         x, y = np.array(xs), np.array(ys)
+        corr = f"{np.corrcoef(x, y)[0, 1]:+.2f}" if np.std(x) > 0 and np.std(y) > 0 else "n/a (zero variance)"
+        hi = f"{y[x > 1].mean():+.1f}" if (x > 1).any() else "--"
+        lo = f"{y[x <= 1].mean():+.1f}" if (x <= 1).any() else "--"
         print(
-            f"\nCorrelation of leak with the row's mean change: {np.corrcoef(x, y)[0, 1]:+.2f} ({len(x)} rows). "
-            f"Rows with leak > 1%: {y[x > 1].mean():+.1f} per row ({(x > 1).sum()} rows); others "
-            f"{y[x <= 1].mean():+.1f} ({(x <= 1).sum()} rows)."
+            f"\nCorrelation of leak with the row's mean change: {corr} ({len(x)} rows). "
+            f"Rows with leak > 1%: {hi} per row ({int((x > 1).sum())} rows); others "
+            f"{lo} ({int((x <= 1).sum())} rows)."
         )
 
 
