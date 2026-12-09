@@ -235,6 +235,18 @@ class SequentialOnlineConfig(TrainPipelineConfig):
     # never diluted. Empty string (default) = legacy behavior, no seeding.
     protect_seed_path: str = ""
 
+    # Per-slot L2 max-norm projection on memory value tensors (slot_down, slot_up, values).
+    # Applied after optimizer.step() to prevent unprotected tail slots from inflating across
+    # tasks while leaving slot directions free to rotate on the ball ||row|| <= R.
+    # - "off" (default): disabled.
+    # - "fixed": project every writable slot onto ||row|| <= slot_max_norm.
+    # - "task1_core_p90": train task 1 uncapped, record each value tensor's 90th-percentile
+    #   core-slot L2 norm R at the task-1 boundary (persisted in sequential_state.pt), then
+    #   project writable slots onto ||row|| <= slot_max_norm_scale * R for tasks 2..K.
+    slot_max_norm_mode: str = "off"
+    slot_max_norm: float = 0.0
+    slot_max_norm_scale: float = 1.2
+
     # ---- Optional visualization logging (WandB) ----
     # When enabled, build an interactive Plotly HTML visualization of:
     # - global memory usage (from pretraining memory_usage.json, if available)
@@ -273,6 +285,21 @@ class SequentialOnlineConfig(TrainPipelineConfig):
                 )
             if not os.path.isfile(self.protect_seed_path):
                 raise ValueError(f"protect_seed_path does not exist: {self.protect_seed_path}")
+        if self.slot_max_norm_mode not in {"off", "fixed", "task1_core_p90"}:
+            raise ValueError(
+                f"slot_max_norm_mode must be one of {{'off', 'fixed', 'task1_core_p90'}}, "
+                f"got {self.slot_max_norm_mode!r}"
+            )
+        if self.slot_max_norm_mode == "fixed" and self.slot_max_norm <= 0:
+            raise ValueError(f"slot_max_norm_mode='fixed' requires slot_max_norm > 0, got {self.slot_max_norm}")
+        if self.slot_max_norm_mode == "task1_core_p90":
+            if self.slot_max_norm_scale <= 0:
+                raise ValueError(
+                    f"slot_max_norm_mode='task1_core_p90' requires slot_max_norm_scale > 0, "
+                    f"got {self.slot_max_norm_scale}"
+                )
+            if not self.protect_prior_slots:
+                raise ValueError("slot_max_norm_mode='task1_core_p90' requires protect_prior_slots=True")
 
 
 def _render_cumulative_eval_bar_chart(
@@ -1126,6 +1153,7 @@ def _save_sequential_state(
     eval_bar_history: list[dict],
     loss_eval_history: list[dict],
     loss_baseline: dict[int, float],
+    slot_max_norm_caps: dict[str, float] | None = None,
 ) -> float:
     """Atomically persist cross-task state beside a per-task checkpoint; returns seconds taken.
 
@@ -1147,6 +1175,7 @@ def _save_sequential_state(
         "eval_bar_history": list(eval_bar_history),
         "loss_eval_history": list(loss_eval_history),
         "loss_baseline": {int(k): float(v) for k, v in loss_baseline.items()},
+        "slot_max_norm_caps": {str(k): float(v) for k, v in (slot_max_norm_caps or {}).items()},
         "rng": {
             "python": random.getstate(),
             "numpy": np.random.get_state(),
@@ -1190,10 +1219,17 @@ def _load_sequential_state(
     state = torch.load(path, map_location="cpu", weights_only=False)
 
     saved_ids = [int(t) for t in state.get("online_task_ids", [])]
-    if saved_ids != [int(t) for t in expected_task_ids]:
+    expected_ids = [int(t) for t in expected_task_ids]
+    completed = int(state["task_pos"]) + 1
+    if len(expected_ids) < len(saved_ids) or expected_ids[: len(saved_ids)] != saved_ids or completed > len(saved_ids):
         raise ValueError(
-            f"online_task_ids mismatch on resume: checkpoint has {saved_ids}, config has "
-            f"{[int(t) for t in expected_task_ids]}. Refusing to resume into a different task order."
+            f"online_task_ids mismatch on resume: checkpoint has {saved_ids} (completed={completed}), config has "
+            f"{expected_ids}. Refusing to resume into a different task order."
+        )
+    if len(expected_ids) > len(saved_ids):
+        logging.info(
+            f"sequential resume: extending online_task_ids from {len(saved_ids)} to {len(expected_ids)} "
+            f"(completed prefix 0..{completed - 1} matches)."
         )
 
     _protect_usefulness_by_module.clear()
@@ -1810,6 +1846,139 @@ def _blend_protected_rows(
                 continue
 
 
+def _iter_unique_value_params(
+    unwrapped_policy: PreTrainedPolicy,
+) -> list[tuple[str, torch.nn.Parameter, list[str]]]:
+    """Return deduplicated memory value tensors as (canonical_key, param, module_json_keys).
+
+    Shared-storage memory groups alias the same nn.Parameter across multiple layers; grouping
+    by id(param) and keying by sorted(json_keys)[0] + attribute name keeps keys deterministic
+    across checkpoints and avoids calibrating or projecting a shared table twice.
+    """
+    by_id: dict[int, tuple[torch.nn.Parameter, str, list[str]]] = {}
+    for _, mem, value_params, json_key in _iter_memory_modules(unwrapped_policy):
+        for i, p in enumerate(value_params):
+            attr_name = f"param{i}"
+            for cand in ("slot_down", "slot_up", "slot_bias", "values"):
+                if getattr(mem, cand, None) is p:
+                    attr_name = cand
+                    break
+            pid = id(p)
+            if pid not in by_id:
+                by_id[pid] = (p, attr_name, [json_key])
+            else:
+                by_id[pid][2].append(json_key)
+    out: list[tuple[str, torch.nn.Parameter, list[str]]] = []
+    for p, attr_name, json_keys in by_id.values():
+        keys_sorted = sorted(set(json_keys))
+        cap_key = f"{keys_sorted[0]}::{attr_name}"
+        out.append((cap_key, p, keys_sorted))
+    out.sort(key=lambda item: item[0])
+    return out
+
+
+def _calibrate_slot_max_norm_caps(
+    unwrapped_policy: PreTrainedPolicy,
+    protect_usefulness_by_module: dict[str, torch.Tensor],
+    scale: float,
+    quantile: float = 0.90,
+) -> dict[str, float]:
+    """Compute per-tensor max-norm caps as scale * quantile(core_slot_L2_norms) after task 1."""
+    caps: dict[str, float] = {}
+    summary: list[str] = []
+    with torch.no_grad():
+        for cap_key, p, json_keys in _iter_unique_value_params(unwrapped_policy):
+            num_slots = int(p.shape[0])
+            u_merged = torch.zeros(num_slots, dtype=torch.float32)
+            for jk in json_keys:
+                u = protect_usefulness_by_module.get(jk)
+                if u is not None and u.numel() == num_slots:
+                    u_merged = torch.maximum(u_merged, u.detach().cpu().float())
+            core_mask = u_merged >= 1.0
+            if not bool(core_mask.any()):
+                core_mask = u_merged > 0
+            if not bool(core_mask.any()):
+                core_mask = torch.ones(num_slots, dtype=torch.bool)
+            flat = p.detach().float().view(num_slots, -1)
+            core_norms = flat[core_mask.to(device=flat.device)].norm(dim=1)
+            ref_norm = float(torch.quantile(core_norms, quantile).item())
+            cap = float(scale * ref_norm)
+            caps[cap_key] = cap
+            short = cap_key.split("layers.")[-1] if "layers." in cap_key else cap_key
+            tower = "V" if ".vlm." in cap_key or "language_model" in cap_key else "E"
+            summary.append(f"{tower}{short}(n={int(core_mask.sum())},p90={ref_norm:.2f}->cap={cap:.2f})")
+    logging.info(
+        f"[slot_max_norm] calibrated {len(caps)} tensors from task-1 core p{int(quantile * 100)} "
+        f"x {scale:g}: " + ", ".join(summary)
+    )
+    return caps
+
+
+def _build_slot_cap_locked_masks(
+    unwrapped_policy: PreTrainedPolicy,
+    caps_by_key: dict[str, float],
+    protect_usefulness_by_module: dict[str, torch.Tensor] | None,
+    protect_hard_u: float,
+) -> list[tuple[torch.nn.Parameter, float, torch.Tensor | None]]:
+    """Precompute [(param, cap, locked_mask_on_param_device)] once per task for zero-sync projection."""
+    if not caps_by_key:
+        return []
+    plan: list[tuple[torch.nn.Parameter, float, torch.Tensor | None]] = []
+    for cap_key, p, json_keys in _iter_unique_value_params(unwrapped_policy):
+        cap = caps_by_key.get(cap_key)
+        if cap is None or cap <= 0:
+            continue
+        locked: torch.Tensor | None = None
+        if protect_usefulness_by_module is not None and protect_hard_u > 0:
+            num_slots = int(p.shape[0])
+            u_merged = torch.zeros(num_slots, dtype=torch.float32)
+            for jk in json_keys:
+                u = protect_usefulness_by_module.get(jk)
+                if u is not None and u.numel() == num_slots:
+                    u_merged = torch.maximum(u_merged, u.detach().cpu().float())
+            locked = (u_merged >= protect_hard_u).to(device=p.device)
+        plan.append((p, float(cap), locked))
+    return plan
+
+
+def _apply_slot_max_norm_projection(
+    cap_plan: list[tuple[torch.nn.Parameter, float, torch.Tensor | None]],
+) -> None:
+    """Project each writable slot row onto ||row||_2 <= cap in-place (zero CPU-GPU sync)."""
+    if not cap_plan:
+        return
+    with torch.no_grad():
+        for p, cap, locked in cap_plan:
+            flat = p.data.view(p.shape[0], -1)
+            norms = flat.float().norm(dim=1)
+            scale = (cap / norms.clamp_min(1e-12)).clamp(max=1.0)
+            if locked is not None:
+                scale = torch.where(locked, torch.ones_like(scale), scale)
+            flat.mul_(scale.to(dtype=p.dtype).unsqueeze(1))
+
+
+def _log_slot_norm_summary(
+    unwrapped_policy: PreTrainedPolicy,
+    caps_by_key: dict[str, float],
+    task_label: str,
+) -> None:
+    """Log per-tensor mean/p95/max slot L2 norm and count of rows at cap at a task boundary."""
+    parts: list[str] = []
+    with torch.no_grad():
+        for cap_key, p, _ in _iter_unique_value_params(unwrapped_policy):
+            norms = p.detach().float().view(p.shape[0], -1).norm(dim=1)
+            cap = caps_by_key.get(cap_key)
+            short = cap_key.split("layers.")[-1] if "layers." in cap_key else cap_key
+            tower = "V" if ".vlm." in cap_key or "language_model" in cap_key else "E"
+            at_cap = f",at_cap={int((norms >= 0.999 * cap).sum().item())}" if cap else ""
+            parts.append(
+                f"{tower}{short}:{norms.mean().item():.2f}/{torch.quantile(norms, 0.95).item():.2f}/"
+                f"{norms.max().item():.2f}{at_cap}"
+            )
+    if parts:
+        logging.info(f"[slot_norms after {task_label}] mean/p95/max: " + " | ".join(parts))
+
+
 def _update_policy_with_tfidf(
     train_metrics: MetricsTracker,
     policy: PreTrainedPolicy,
@@ -1832,6 +2001,7 @@ def _update_policy_with_tfidf(
     protect_hard_u: float = 0.0,
     top_p: float = 0.0,
     top_p_cap: int = 16384,
+    slot_cap_plan: list[tuple[torch.nn.Parameter, float, torch.Tensor | None]] | None = None,
 ):
     """
     Variant of update_policy that masks gradients for memory value tables to only top-t TF-IDF slots.
@@ -1953,6 +2123,8 @@ def _update_policy_with_tfidf(
             # (exact per-slot LR scaling; see _snapshot_protected_rows) and scale their
             # momentum so the attenuation survives mask churn (see _blend_protected_rows).
             _blend_protected_rows(protect_snap, optimizer)
+        if slot_cap_plan:
+            _apply_slot_max_norm_projection(slot_cap_plan)
         optimizer.zero_grad()
         if use_cuda_events:
             ev_opt.record()
@@ -2383,6 +2555,18 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                 + f" (hard_u={cfg.protect_hard_u}, beta={cfg.protect_beta}, mode={cfg.protect_mode})"
             )
 
+    # Per-tensor slot max-norm caps (populated immediately in "fixed" mode, or after task 1 in
+    # "task1_core_p90" mode; persisted in sequential_state.pt across resumes).
+    slot_max_norm_caps: dict[str, float] = {}
+    if cfg.slot_max_norm_mode == "fixed":
+        unwrapped_init = accelerator.unwrap_model(policy, keep_fp32_wrapper=True)
+        for cap_key, _, _ in _iter_unique_value_params(unwrapped_init):
+            slot_max_norm_caps[cap_key] = float(cfg.slot_max_norm)
+        if is_main:
+            logging.info(
+                f"[slot_max_norm] fixed cap={cfg.slot_max_norm:g} on {len(slot_max_norm_caps)} value tensors."
+            )
+
     # Resume from the last completed task boundary (crash / preemption recovery).
     # Must run AFTER any --protect_seed_path seeding so the restored store wins: the saved
     # state already contains the seeded values folded in by the original run.
@@ -2402,6 +2586,16 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
         eval_bar_history = list(state.get("eval_bar_history", []))
         loss_eval_history = list(state.get("loss_eval_history", []))
         loss_baseline = {int(k): float(v) for k, v in (state.get("loss_baseline") or {}).items()}
+        if cfg.slot_max_norm_mode == "task1_core_p90":
+            saved_caps = state.get("slot_max_norm_caps") or {}
+            if start_task_pos >= 1 and not saved_caps:
+                raise ValueError(
+                    f"--slot_max_norm_mode=task1_core_p90 on resume at task_pos={start_task_pos}, "
+                    f"but {resume_dir}/{SEQUENTIAL_STATE_FILENAME} has no saved slot_max_norm_caps."
+                )
+            slot_max_norm_caps = {str(k): float(v) for k, v in saved_caps.items()}
+            if is_main and slot_max_norm_caps:
+                logging.info(f"[slot_max_norm] restored {len(slot_max_norm_caps)} calibrated caps from resume state.")
         if start_task_pos >= len(cfg.online_task_ids):
             logging.info("resume_sequential: all tasks already complete; nothing to do.")
             return
@@ -2486,6 +2680,14 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
 
         # Reset scheduler per task so each task gets the full LR decay from start_lr to end_lr
         lr_scheduler = _reset_scheduler_for_task(optimizer, cfg, cfg.online_steps_per_task)
+
+        # Precompute per-tensor slot max-norm projection plan (with locked core masks) once for this task
+        slot_cap_plan = _build_slot_cap_locked_masks(
+            accelerator.unwrap_model(policy, keep_fp32_wrapper=True),
+            slot_max_norm_caps,
+            _protect_usefulness_by_module if cfg.protect_prior_slots else None,
+            cfg.protect_hard_u,
+        )
 
         # One-task training loop
         policy.train()
@@ -2577,6 +2779,7 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                             protect_hard_u=cfg.protect_hard_u,
                             top_p=cfg.tfidf_top_p,
                             top_p_cap=cfg.tfidf_top_p_cap,
+                            slot_cap_plan=slot_cap_plan,
                         )
                     else:
                         train_tracker, output_dict = update_policy(
@@ -2590,6 +2793,8 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                             task_emb=task_emb,
                             task_ids=None,
                         )
+                        if accelerator.sync_gradients and slot_cap_plan:
+                            _apply_slot_max_norm_projection(slot_cap_plan)
 
                 # After each micro-batch forward: snapshot indices for TF-IDF accumulation
                 # and accumulate task usage stats (main only, for JSON logging).
@@ -2661,6 +2866,20 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                     )
             except Exception:
                 pass
+
+        # Calibrate per-tensor slot max-norm caps once at the end of task 1 (on the clean table)
+        if cfg.slot_max_norm_mode == "task1_core_p90" and not slot_max_norm_caps:
+            slot_max_norm_caps = _calibrate_slot_max_norm_caps(
+                accelerator.unwrap_model(policy, keep_fp32_wrapper=True),
+                _protect_usefulness_by_module,
+                scale=cfg.slot_max_norm_scale,
+            )
+        if is_main and cfg.slot_max_norm_mode != "off":
+            _log_slot_norm_summary(
+                accelerator.unwrap_model(policy, keep_fp32_wrapper=True),
+                slot_max_norm_caps,
+                task_label=f"task {task_pos + 1} (ds={dataset_task_id})",
+            )
 
         # Save checkpoint after finishing this task
         if cfg.save_checkpoint and cfg.save_after_each_task and is_main:
@@ -2904,6 +3123,7 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                     eval_bar_history=eval_bar_history,
                     loss_eval_history=loss_eval_history,
                     loss_baseline=loss_baseline,
+                    slot_max_norm_caps=slot_max_norm_caps,
                 )
                 logging.info(
                     f"Saved cross-task state -> {_state_dir}/{SEQUENTIAL_STATE_FILENAME} in {_dt:.2f}s "

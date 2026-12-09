@@ -905,4 +905,20 @@ The sequential stage needs support for a sequence that spans two env suites (lib
 - Tower-swap attribution restoring `aphase_010000` into `seq_100000` (50 pinned episodes each): on `libero_ext` id 44 (scene `S20`, absent from `seq`), `aphase` 50/50 → `seq100k` 11/50, expert restored **36/50** (+26/−1, `p = 4.2e-7`), VLM restored 10/50 (`p = 1.0`); on `libero_90` id 62 (same scene as `e16`/`e17`), `aphase` 38/50 → `seq100k` 12/50, expert restored 10/50 (`p = 0.80`), VLM restored 9/50 (`p = 0.61`).
 - Also scored 16 held-out tasks from the remaining sequence pool (`libero_mix_s0` envs `20..59`, 50 episodes/task): `stage1` 6.6%, `aphase` 7.0%, `seq100k` 1.1% (−5.9, `p = 6.4e-11`), driven by the two tasks with nonzero zero-shot transfer (`env 37` `KITCHEN_SCENE4` bottom drawer: 64 → 66 → 0%; `env 20` `LIVING_ROOM_SCENE3` ketchup in tray: 36 → 44 → 16%).
 
+## Entry 9 - 9 Dec 26 (scaling to 40 tasks, and per-slot max-norm projection)
+
+**Why.** Two parallel arms from Entry 8:
+1. Scale the Entry 8 recipe (`--protect_hard_u=1.0`, coverage split) from 20 to 40 sequential tasks to measure where retention and capacity sit at K = 40.
+2. Test per-slot L2 max-norm projection (`‖row‖₂ ≤ α · R_tensor`) to stop the multi-task random-walk norm growth measured in Entry 8 (`slot_down`/`slot_up` growing as a function of write count `w`, pushing 20-task unprotected tail slots to 1.5× an early task's locked core and inflating VLM `V5+7` `‖down‖ × ‖up‖` ~340× over `aphase`).
+
+**Arm 1 — 40-task run (`cell_s2_mix_s0_seq40`, `configs/cell_s2_mix_s0_seq40.sh`):**
+- First 40 tasks of `coverage_split_s0.json` (21 libero_90, 19 libero_ext, 21 two-step; tasks 21–40 add 9 libero_90, 11 libero_ext, 8 two-step).
+- Resumed from `cell_s2_mix_s0_seq20`'s boundary 20 (`checkpoints/100000`, extending `online_task_ids` cleanly in `_load_sequential_state` when the completed prefix matches), carrying over `tri` rows 1–20 and running `seq` for tasks 21–40 plus `triseed` for rows 21–40 (25 episodes × 4 paired seeds). All training settings identical to `cell_s2_mix_s0_seq20`.
+
+**Arm 2 — Task-1 auto-calibrated per-slot max-norm cap (`cell_s2_mix_s0_seq20_cap12`, `configs/cell_s2_mix_s0_seq20_cap12.sh`):**
+- Identical to `cell_s2_mix_s0_seq20` (same 20 tasks from `cell_s2_mix_s0/aphase/checkpoints/010000`, `--protect_hard_u=1.0`, 5,000 steps/task, full 20×20 4-seed triangle), plus `--slot_max_norm_mode=task1_core_p90 --slot_max_norm_scale=1.2` in `lerobot_sequential_train.py`.
+- Mechanism: task 1 trains uncapped on the clean table; at the task-1 boundary, each unique memory value tensor (`slot_down`, `slot_up`, deduplicated across shared-storage groups) records the 90th-percentile L2 norm `R_tensor` of task 1's core (`u ≥ 1`) slots (persisted in `sequential_state.pt` for exact resume). For tasks 2–20, after `optimizer.step()`, every writable row (`u < protect_hard_u`) exceeding `1.2 · R_tensor` is rescaled radially onto the ball `‖row‖₂ = 1.2 · R_tensor` (leaving slot directions free to rotate and locked cores untouched).
+- Reference single-write (`w = 1`) core p90 norms measured from `cell_s2_mix_s0_seq20`: expert `down` 5.16 (range 4.23–6.12), expert `up` 4.58 (3.98–5.41); `V5+7` `down` 12.77 / `up` 6.83; `V13` `down` 10.93 / `up` 6.32. At task 1 alone, `1.2 × p90` yields ~5.1 / 4.8 (expert), ~10.3 / 7.0 (`V5+7`), ~5.8 / 4.5 (`V13`).
+
+
 
