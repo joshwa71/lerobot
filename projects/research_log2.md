@@ -920,5 +920,119 @@ The sequential stage needs support for a sequence that spans two env suites (lib
 - Mechanism: task 1 trains uncapped on the clean table; at the task-1 boundary, each unique memory value tensor (`slot_down`, `slot_up`, deduplicated across shared-storage groups) records the 90th-percentile L2 norm `R_tensor` of task 1's core (`u ≥ 1`) slots (persisted in `sequential_state.pt` for exact resume). For tasks 2–20, after `optimizer.step()`, every writable row (`u < protect_hard_u`) exceeding `1.2 · R_tensor` is rescaled radially onto the ball `‖row‖₂ = 1.2 · R_tensor` (leaving slot directions free to rotate and locked cores untouched).
 - Reference single-write (`w = 1`) core p90 norms measured from `cell_s2_mix_s0_seq20`: expert `down` 5.16 (range 4.23–6.12), expert `up` 4.58 (3.98–5.41); `V5+7` `down` 12.77 / `up` 6.83; `V13` `down` 10.93 / `up` 6.32. At task 1 alone, `1.2 × p90` yields ~5.1 / 4.8 (expert), ~10.3 / 7.0 (`V5+7`), ~5.8 / 4.5 (`V13`).
 
+### Entry 9 results (13 Dec 26)
 
+#### Arm 1 — 40-task scaling (`cell_s2_mix_s0_seq40`, 4 paired seeds, 25 episodes/seed/cell)
 
+**No acquisition saturation through K = 40.** Just-trained diagonal success across all 40 tasks averages **84.7%** (in-run 20-episode rollouts 83.4%): tasks 1–20 average **84.2%**, tasks 21–40 average **85.2%**, and the final decade (tasks 31–40) averages **88.3%**. Just-trained MSE stays flat across the sequence (first 20 tasks 0.0973, last 20 tasks 0.1008; slope +0.00022/position). This holds even as the hard-locked (`u = 1`) share reaches **46.2% VLM / 49.2% expert** at K = 40 (`V5+V7` 43.3%, `V9+V11` 54.5%, `V13` 42.5%, `E4+E6` 47.8%, `E8+E10` 58.5%, `E12` 47.1%, `E14` 48.1%) and writable core share falls to `ω_40 = 0.339` (0.294 VLM, 0.377 expert; minimum `ω_32 = 0.315`, which still acquired at 89%).
+
+**Retention trajectory across K = 1..40 (`triangle_final_4seed.md`):**
+
+| Row (K) | All tasks | Prior tasks (1..K−1) | Prior diagonal | Drop | Relative | Per-seed prior range |
+|---|---|---|---|---|---|---|
+| 5 | 88.4% | 88.2% | 89.0% | −0.8 | −1% | 85.0–91.0% |
+| 10 | 81.3% | 87.2% | 89.7% | −2.4 | −3% | 85.3–88.9% |
+| 17 | 81.5% | 80.7% | 83.6% | −2.9 | −4% | 78.2–81.8% |
+| 20 | 74.0% | 72.8% | 83.6% | −10.8 | −13% | 70.3–75.8% |
+| 25 | 68.8% | 69.3% | 82.7% | −13.4 | −16% | 67.5–70.7% |
+| 30 | 64.1% | 62.9% | 83.1% | −20.1 | −24% | 62.1–65.0% |
+| 35 | 60.8% | 60.5% | 84.6% | −24.2 | −29% | 59.8–61.1% |
+| 40 | 58.2% | **57.9%** | 85.1% | **−27.2** | **−32%** | 54.5–60.2% |
+
+- **Cohort decay:** tasks 1–10 go `83.5%` (diag) → `74.2%` (R20) → `63.9%` (R30) → `43.5%` (R40, −40.0 vs diag); tasks 11–20 go `84.9%` → `73.7%` → `50.5%` → `40.2%` (−44.7); tasks 21–30 go `82.2%` → `77.8%` (R30) → `65.3%` (R40, −16.9); tasks 31–39 go `90.4%` → `85.4%` (−5.0). Overall, the first half (tasks 1–20) drops from `74.0%` at R20 to `41.9%` at R40 (−32.1 over the second 20 tasks), while the second half (21–39) retains `74.8%` vs `86.1%` diagonal (−11.3).
+
+**Breakdown by suite and task type (earlier tasks 1–39, raw BDDL tags; `splits_final_4seed.md`):**
+
+| Group | n | Just trained | Final (R40) | Change | Relative | Loss drift |
+|---|---|---|---|---|---|---|
+| All earlier | 39 | 85.1% | 57.9% | −27.2 | −32% | +120.4% |
+| One-step | 19 | 91.1% | 71.0% | −20.1 | −22% | +134.5% |
+| Two-step | 20 | 79.5% | 45.5% | −34.0 | −43% | +107.1% |
+| libero_90 | 21 | 92.8% | 59.0% | −33.8 | −36% | +181.0% |
+| libero_90 one-step | 13 | 92.8% | 64.8% | −27.9 | −30% | +173.8% |
+| libero_90 two-step | 8 | 92.8% | 49.5% | −43.2 | −47% | +192.6% |
+| libero_ext | 18 | 76.2% | 56.7% | −19.6 | −26% | +49.8% |
+| libero_ext one-step | 6 | 87.3% | **84.3%** | **−3.0** | **−3%** | +49.3% |
+| libero_ext two-step | 12 | 70.7% | 42.8% | −27.8 | −39% | +50.1% |
+
+**Same-scene and same-arena collisions dominate total forgetting (all 780 `(earlier, later)` pairs, sum of one-row changes = −1,061 pts):**
+
+| Pair bucket | n | Share of pairs | Mean Δ/pair (se) | Sum Δ | Share of total forgetting |
+|---|---|---|---|---|---|
+| Exact same scene (all) | 15 | 1.9% | −19.1 (8.6) | −286 | **27.0%** |
+| — exact same scene (`libero_90`) | 12 | 1.5% | −23.7 (10.3) | −284 | 26.8% |
+| — exact same scene (`libero_ext`) | 3 | 0.4% | −0.7 (1.7) | −2 | 0.2% |
+| Different scene, same `libero_90` arena (`KITCHEN` / `LIVING_ROOM`) | 76 | 9.7% | −4.1 (1.2) | −313 | **29.5%** |
+| **Combined same-scene + same-arena** | **91** | **11.7%** | **−6.6 (1.8)** | **−599** | **56.5%** |
+| Different `libero_90` arena (`KITCHEN` vs `LR`/`STUDY`) | 122 | 15.6% | −1.24 (0.45) | −151 | 14.2% |
+| `libero_90` victim ← `libero_ext` writer (cross-suite) | 207 | 26.5% | **+0.19 (0.31)** | **+39** | **−3.7%** |
+| `libero_ext` victim ← `libero_90` writer (cross-suite) | 192 | 24.6% | −0.74 (0.39) | −143 | 13.5% |
+| `libero_ext` victim ← `libero_ext` writer (different scene) | 168 | 21.5% | −1.23 (0.51) | −207 | 19.5% |
+| All non-same-arena pairs | 689 | 88.3% | −0.67 (0.21) | −462 | 43.5% |
+
+- Earlier `libero_90` tasks with a later exact same-scene writer (`n = 10`) drop `94.0% → 35.6%` (−58.4, −62% rel), whereas `libero_90` tasks without one (`n = 11`) retain **`80.3%`** vs `91.6%` diagonal (−11.4, −12% rel). Across all 39 earlier tasks: with later same-scene writer (`n = 13`) `90.1% → 43.0%` (−47.1); without (`n = 26`) `82.7% → 65.4%` (−17.3).
+- Twelve of the top 13 discrete one-row drops (`≤ −21` pts) are same-scene or same-arena `libero_90` pairs, and nearly every one ranks 1st or 2nd in write bleed among the victim's later tasks:
+  - `e16 ← e17` (row 18, `LIVING_ROOM_SCENE4`, mirror bowls): `94 → 0` (−94, bleed 0.129, rank 1/23).
+  - `e6 ← e34` (row 35, `KITCHEN_SCENE2`, middle bowl on plate ← stack front bowl on middle bowl): `87 → 20` (−67, bleed 0.087, rank 1/33).
+  - `e30 ← e36` (row 37, `STUDY_SCENE4`, middle book on shelf ← left book on top of shelf): `92 → 25` (−67, bleed 0.069, rank 1/9).
+  - `e12 ← e26` (row 27, `KITCHEN_SCENE1` open top drawer + bowl ← `KITCHEN_SCENE10` close top drawer + bowl on top): `95 → 37` (−58, bleed 0.056, rank 1/27); row 27 also drops `e14` (`KITCHEN_SCENE10`, `95 → 68`, −27, rank 1/25) and `e13` (`KITCHEN_SCENE4`, `42 → 21`, −21, rank 2/26).
+  - Mug/plate cluster (`LIVING_ROOM_SCENE5/6`): `e19 ← e28` (`91 → 48`, −43, bleed 0.086, rank 1/20), `e28 ← e31` (`92 → 56`, −36, bleed 0.048, rank 1/11), `e8 ← e28` (`55 → 24`, −31, bleed 0.101, rank 1/31), `e8 ← e31` (`29 → 0`, −29, bleed 0.090, rank 2/31), `e8 ← e19` (`83 → 58`, −25, bleed 0.060, rank 3/31). Conversely, the compatible high-bleed same-scene pair `e19 ← e31` (both placing a mug on the right plate in `LIVING_ROOM_SCENE5`, bleed 0.076) gained **+25** (`49 → 74`).
+  - `e11 ← e37` (row 38, `KITCHEN_SCENE4`, wine bottle in bottom drawer ← black bowl in bottom drawer): `97 → 72` (−25, bleed 0.061, rank 1/28).
+- Beyond discrete collisions, cumulative background drift (−0.67 pts/pair across 689 non-same-arena pairs) continues eroding the oldest tasks—especially two-step `libero_ext` tasks (e.g., `e0`: 79 → 68 at R20 → 41 at R40; `e2`: 85 → 66 → 15; `e10`: 84 → 84 → 35), whereas `libero_ext` one-step tasks stay almost flat (`87.3 → 84.3%`, with `e7` at 97% and `e27` at 98%).
+
+**Routing, leak, displacement, and slot norms at K = 40 (`memory_stats.md`, `routing_final_4seed.md`, `bleed_final_4seed.md`, `leak_final_4seed.md`, `ext_displacement.py`):**
+- **Core leak:** **0.00%** on all 39 rows (rows 2–40). Verified directly in checkpoint safetensors (`010000 → 200000`, 38 tasks / 190,000 steps later): `e0`/`e1` core displacement is **0.0%**, shoulder 351.5%/360.9%, tail 812.2%/790.5%, all 221.9%/223.5% (92.2–96.3% of table slots moved; mean relative movement 5.1–6.2× expert, 9.3–17.9× VLM).
+- **Routing and write exposure:** mean core size 2.18% (VLM 2.20%, expert 2.17%); pairwise core overlap `m = 0.036` (VLM 0.040, expert 0.032); routing wIoU across all 40 tasks 0.0452 (VLM 0.0428, expert 0.0472). Union write exposure on earlier tasks 1–39 is **28.2%** (core 0.0%, mid 15.7%, tail 12.4%; VLM 29.1%, expert 27.4%). Correlations across the 39 earlier tasks strengthen compared to K = 20: `r(exposure, success change) = −0.56`, `r(exposure, loss drift) = +0.62`, `r(loss drift, success change) = −0.63`; across 780 pairs, `r(bleed, one-row drop) = −0.54` (bleed mean 0.018, median 0.016). Mean loss drift is **+120.4%** (median +66.9%, slope +6.65 points/task after).
+- **Random-walk norm scaling through K = 40:** From K = 20 (`seq20`) to K = 40 (`seq40`), whole-table joint slot norms `‖[down, up]‖` grow by ~1.3–1.5× (consistent with `√2` random-walk scaling): VLM `V5+7` 11.26 → 17.22 (p95 36.1, max 58.9), `V9+11` 11.36 → 17.53 (p95 38.0, max 57.6), `V13` 4.33 → 8.46 (p95 25.4, max 56.3); expert 6.38–9.12 → 8.62–11.67 (p95 14.4–18.2, max 19.3–23.7). Mean bilinear LoRA product `‖down‖ · ‖up‖` roughly doubles over the second 20 tasks (`V5+7` 84.8 → 175.5 = 912× `aphase`, `V9+11` 87.0 → 190.7 = 2,012×, `V13` 21.4 → 62.5 = 2,458×; expert 23.2–45.4 → 43.1–77.2 = 31–39× `aphase`). Per-site `e1` read-weighted joint norm (`aphase → 010k → 100k → 200k`): VLM core 0.96 → 6.73 → 6.73 → 6.73 (1.00×), mid 0.92 → 4.96 → 9.52 → 14.48 (2.92×), tail 0.92 → 2.30 → 10.38 → 15.89 (6.91×); expert core 1.92 → 5.34 → 5.34 → 5.34 (1.00×), mid 1.87 → 5.10 → 7.20 → 9.31 (1.83×), tail 1.83 → 3.67 → 8.51 → 11.03 (3.01×).
+
+#### Arm 2 — Task-1 auto-calibrated per-slot max-norm cap (`cell_s2_mix_s0_seq20_cap12` vs uncapped `cell_s2_mix_s0_seq20`, 4 paired seeds)
+
+**Exact calibration and clean double dissociation.** At the task-1 boundary, `1.2 × R_tensor` calibrated to: expert `down` 4.79–5.24 / `up` 4.59–4.86; `V5+7` 10.26 / 7.01; `V9+11` 9.43 / 6.54; `V13` 5.81 / 4.58. Verified directly in `100000/model.safetensors`: every writable (`u < 1`) row obeys its exact cap to 4 decimal places while task-1 locked core slots have `0.00e+00` displacement (core leak 0.00% on 19/19 rows). Routing and protection geometry are identical to uncapped (`ω_20 = 0.575`, locked share 29.6% VLM / 29.1% expert, wIoU 0.0483, write exposure 26.9%).
+
+- **Acquisition parity:** diagonal mean across all 20 tasks is **83.3%** vs uncapped **84.2%** (−0.9, paired +178/−196, `p = 0.38`; in-run 83.2%).
+- **Sequential retention significantly worse than uncapped (−7.8 pts at row 20):**
+
+| Metric (row 20, paired across 4 seeds) | Uncapped (`seq20`) | Capped (`seq20_cap12`) | Diff (`cap12 − seq20`) | +gained/−lost | McNemar p |
+|---|---|---|---|---|---|
+| Diagonal (all 20 tasks) | 84.2% | 83.3% | −0.9 | +178/−196 | 0.38 |
+| Row 20 prior mean (tasks 1–19) | **72.8%** (range 70.3–75.8) | **64.9%** (range 63.2–66.7) | **−7.8** | +158/−307 | **4.4e-12** |
+| Row 20 prior excl. `e16` (18 tasks) | 76.8% | 68.6% | −8.2 | +158/−306 | 5.9e-12 |
+| Earlier one-step (n = 6, raw) | 80.0% | 79.2% | −0.8 | -- | -- |
+| Earlier two-step (n = 13, raw) | 69.5% | **58.4%** | **−11.1** | -- | -- |
+| Earlier `libero_90` (n = 11) | 76.3% | 69.6% | −6.7 | -- | -- |
+| Earlier `libero_ext` (n = 8) | 68.0% | 58.5% | −9.5 | -- | -- |
+| Mean loss drift (tasks 1–19) | +55.4% | +73.1% | +17.7 | -- | -- |
+
+- **Exact timing of divergence matches cap-sphere saturation:** Through rows 2–12, `cap12` and uncapped are statistically indistinguishable (row 10: 87.8% vs 87.2%, `p = 0.74`; row 11: 81.9% vs 81.6%, `p = 0.88`; row 12: 82.3% vs 82.6%, `p = 0.84`). Divergence opens cleanly at row 13–14 and widens through row 20: row 13 −2.1 (`p = 0.11`), row 14 −3.8 (`p = 0.0017`), row 15 −3.4 (`p = 0.0079`), row 16 −4.6 (`p = 1.8e-4`), row 17 −8.2 (`p = 5.1e-12`), row 18 −9.1 (`p = 1.0e-15`), row 19 −8.3 (`p = 1.0e-13`), row 20 −7.8 (`p = 4.4e-12`).
+- The extra sequential loss is concentrated in **two-step tasks** (−11.1 vs −0.8 on one-step), led at row 20 by `e2` (29 vs 66, −37, `p = 2.5e-8`), `e13` (30 vs 62, −32, `p = 9.1e-6`), `e4` (66 vs 93, −27, `p = 1.4e-6`), `e5` (65 vs 91, −26, `p = 6.2e-6`), `e10` (71 vs 84, −13, `p = 0.041`), `e9` (7 vs 18, −11, `p = 0.019`), and `e11` (88 vs 97, −9, `p = 0.022`). Mirror collision `e16 ← e17` is unchanged (89 → 0).
+
+**Pretraining retention across all Entry 8 and Entry 9 checkpoints (same 16 verified pretraining tasks from `coverage_split_s0.json`, 25 episodes × 2 paired seeds `1000, 2000`):**
+
+| Group | n | `stage1` (no mem) | `aphase` (pre-seq) | `seq20` (100k) | `seq20_cap12` (100k) | `seq40` (200k) | `cap12 vs seq20` (p) | `seq40 vs seq20` (p) |
+|---|---|---|---|---|---|---|---|---|
+| All pretraining | 16 | 81.8% | 83.0% | 50.9% | **57.0%** | 39.5% | **+6.1** (+132/−83, **0.0010**) | −11.4 (+91/−182, 3.9e-8) |
+| `libero_90` | 8 | 88.2% | 89.5% | 64.8% | **69.8%** | 44.0% | +5.0 (+65/−45, 0.070) | −20.8 (+42/−125, 9.0e-11) |
+| `libero_ext` | 8 | 75.2% | 76.5% | 37.0% | **44.2%** | 35.0% | **+7.2** (+67/−38, **0.0060**) | −2.0 (+49/−57, 0.50) |
+
+- **`cap12` improves unprotected pretraining retention by +6.1 points overall (`p = 0.0010`)**, rescuing `libero_90` id 62 (`24 → 82%`, +58, `p = 3.0e-8`), `libero_ext` id 44 (scene `S20`, absent from `seq`: `26 → 76%`, +50, `p = 4.6e-6`), and `libero_ext` id 13 (`30 → 52%`, +22, `p = 0.0074`), while hurting `libero_90` id 54 (`72 → 30%`, −42, `p = 1.9e-4`) and `libero_ext` id 39 (`98 → 76%`, −22, `p = 9.8e-4`).
+- **At K = 40 (`seq40`), `libero_ext` pretraining retention is statistically flat vs `seq20` (`37.0% → 35.0%`, `p = 0.50`) while `libero_90` drops `64.8% → 44.0%` (−20.8, `p = 9.0e-11`).** The new drops in `seq40` again track exact same-scene writers introduced in tasks 21–40—`libero_90` id 15 (`KITCHEN_SCENE2`, after `e34`): `98 → 0%`; `libero_ext` id 30 (`S14`, after `e39`): `84 → 28%`; plus `libero_90` id 54 (`72 → 4%`) and id 45 (`60 → 20%`). Conversely, two tasks damaged at K = 20 partially recovered at K = 40 despite larger table norms (`libero_ext` id 44 in absent scene `S20`: `26 → 94%`; `libero_90` id 62: `24 → 66%`), while `libero_90` id 0 (98%), id 25 (88%), and `libero_ext` id 39 (94%) remained high.
+
+**Mechanism of the `cap12` double dissociation (4-checkpoint weight and signal-projection audit):**
+- **Why `cap12` helps pretraining tasks:** `cap12` roughly halves whole-table bilinear norm growth `mean(‖down‖ · ‖up‖)` relative to uncapped (`V5+7` 43.1 vs 84.8, `V9+11` 39.0 vs 87.0, `V13` 8.7 vs 21.4, `E4+6` 22.1 vs 39.5, `E8+10` 22.3 vs 45.4, `E12` 19.2 vs 28.0, `E14` 16.1 vs 23.2), bounding memory perturbations against the frozen `stage1` backbone.
+- **Why `cap12` hurts sequential tasks (radial sphere contraction vs additive superposition):** By task 20, **20–53% of writable (`u < 1`) `slot_up` rows are pinned on the cap sphere** (`E8+10` 52.8%, `E4+6` 48.9%, `V9+11` 47.5%, `V5+7` 38.3%, `E12` 35.1%, `E14` 29.3%, `V13` 20.0%; `slot_down` 10.6–34.8%). Measuring energy-weighted signal retention `(ΔW_final · ΔW_early) / ‖ΔW_early‖²` on unprotected (`u < 1`) mid and tail slots with `‖ΔW_early‖ > 0.5`:
+
+| Table | `cap12` `e0` mid (`down`/`up` → prod) | `mix20` `e1` mid (`down`/`up` → prod) | `seq40` `e1` mid (`down`/`up` → prod) | `cap12` `e0` tail (`down`/`up` → prod) | `mix20` `e1` tail (`down`/`up` → prod) | `seq40` `e1` tail (`down`/`up` → prod) | `cap12` writable `up` at cap |
+|---|---|---|---|---|---|---|---|
+| `E4+6` | 0.82 / 0.75 (**0.62×**) | 1.00 / 0.93 (0.93×) | 0.97 / 0.87 (0.84×) | 0.69 / 0.60 (**0.41×**) | 0.98 / 0.91 (0.89×) | 0.92 / 0.85 (0.78×) | 48.9% |
+| `E8+10` | 0.83 / 0.78 (**0.65×**) | 1.01 / 0.92 (0.93×) | 1.00 / 0.86 (0.86×) | 0.63 / 0.55 (**0.35×**) | 0.99 / 0.91 (0.89×) | 0.95 / 0.85 (0.81×) | 52.8% |
+| `E12` | 0.97 / 0.96 (0.93×) | 1.02 / 0.95 (0.97×) | 1.02 / 0.91 (0.92×) | 0.81 / 0.72 (**0.59×**) | 1.00 / 0.94 (0.94×) | 0.99 / 0.90 (0.89×) | 35.1% |
+| `E14` | 0.96 / 0.95 (0.92×) | 1.01 / 0.95 (0.96×) | 1.01 / 0.91 (0.92×) | 0.76 / 0.73 (**0.55×**) | 0.98 / 0.93 (0.91×) | 0.95 / 0.88 (0.84×) | 29.3% |
+| `V5+7` | 0.74 / 0.74 (**0.55×**) | 1.20 / 1.00 (1.19×) | 1.37 / 0.99 (1.35×) | 0.58 / 0.57 (**0.33×**) | 1.22 / 0.99 (1.22×) | 1.38 / 0.98 (1.36×) | 38.3% |
+| `V9+11` | 0.64 / 0.67 (**0.43×**) | 1.18 / 1.00 (1.17×) | 1.35 / 0.99 (1.33×) | 0.55 / 0.52 (**0.29×**) | 1.22 / 1.00 (1.22×) | 1.40 / 0.99 (1.39×) | 47.5% |
+| `V13` | 0.63 / 0.74 (**0.46×**) | 1.08 / 1.00 (1.08×) | 1.26 / 1.00 (1.26×) | -- / 0.93 | 1.14 / 1.00 (1.14×) | 1.39 / 1.00 (1.40×) | 20.0% |
+
+- In uncapped runs, high-dimensional orthogonal updates preserve prior mid/tail signals nearly losslessly in additive superposition (bilinear retention 0.89–1.22× after 18 tasks, and still 0.78–1.40× after 38 tasks). Under `cap12`, once a writable slot sits on the cap sphere, every orthogonal subsequent update pushes `‖w + δ‖ > R` and radial rescaling multiplies the existing signal by `R / ‖w + δ‖ < 1`, iteratively contracting early tasks' mid/tail bilinear outputs to **0.43–0.65× (mid)** and **0.29–0.41× (tail)** on the saturated tables. Splitting `cap12` `e0` `slot_up` slots confirms the link directly: slots pinned at the cap at 100k retain **0.649** (mid) / **0.548** (tail) vs **0.870** (mid) / **0.710** (tail) for writable slots below the cap (against **0.978 / 0.949** uncapped).
+
+**Reading.**
+1. **Capacity scales past K = 40 without acquisition saturation**, even at 46–49% table lock (`ω_40 = 0.339`). Sequential forgetting at K = 40 (57.9% vs 85.1% diagonal, −27.2) splits into two distinct mechanisms: (a) **same-scene and same-arena visual-action collisions**, where just 11.7% of task pairs (91/780) account for **56.5%** of all forgetting (`libero_90` tasks without a later same-scene writer still hold **80.3%** at K = 40, and cross-suite `libero_90 ← libero_ext` pairs average **+0.19/pair**), and (b) **cumulative background drift** (−0.67/pair across the other 689 pairs) that steadily erodes older two-step tasks over 20–39 subsequent updates.
+2. **Naive per-slot radial norm capping (`cap12`) is ruled out as a sequential-retention lever:** it helps unprotected pretraining tasks (+6.1 pts, `p = 0.0010`) by halving random-walk norm inflation against the frozen backbone, but harms sequential retention (−7.8 pts, `p = 4.4e-12`, especially two-step tasks −11.1 pts) once writable slots saturate the cap sphere (~row 13) because radial rescaling erases superposed unprotected mid/tail signals that uncapped additive updates preserve even out to K = 40.
