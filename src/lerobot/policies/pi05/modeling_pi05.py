@@ -1735,14 +1735,23 @@ class PI05Policy(PreTrainedPolicy):
         freeze_router = getattr(self.config, "freeze_memory_router", False)
         if not (router_only or mem_only):
             return
+        mem_cfg = getattr(self.config, "memory_layer", None)
+        train_anc = bool(getattr(mem_cfg, "train_anchor_proj", False)) if mem_cfg is not None else False
+        train_pool = bool(getattr(mem_cfg, "instr_attn_pool", False)) if mem_cfg is not None else False
 
         def is_router(name: str) -> bool:
-            return ".mlp.mem.keys" in name or ".mlp.mem.query_proj." in name
+            if ".mlp.mem.keys" in name or ".mlp.mem.query_proj." in name:
+                return True
+            if train_anc and ".mlp.anchor_proj." in name:
+                return True
+            if train_pool and (".mlp.instr_pool_scorer." in name or ".mlp.anchor_pool_scorer." in name):
+                return True
+            return False
 
         def trainable(name: str) -> bool:
             if router_only:
                 return is_router(name)
-            if ".mlp.mem." not in name:
+            if ".mlp.mem." not in name and not is_router(name):
                 return False
             if freeze_router and is_router(name):
                 return False

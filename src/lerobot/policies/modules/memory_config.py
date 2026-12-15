@@ -304,6 +304,25 @@ class MemoryLayerConfig:
     expert_anchor_weight: float = 0.5
     # Source width of the anchor (paligemma LM hidden). Default = gemma_2b.
     expert_anchor_src_dim: int = 2048
+    # When True, include `.mlp.anchor_proj` (the E52 expert-anchor projection W_a) in the
+    # router parameter set (`is_router`), so it trains during `train_router_only` warm-ups
+    # and freezes under `freeze_memory_router`. Default False preserves historical behavior
+    # where `anchor_proj` stayed frozen at random initialization.
+    train_anchor_proj: bool = False
+    # VLM instruction-token sentence-anchor mixing weight in [0, 1]. When > 0 (requires
+    # `vlm_router_pool="anchored"`), VLM instruction positions [ih, il) mix the RMS-normalized
+    # instruction sentence summary into their routing lookup key:
+    #   router_key_t = rms_nrm( B * rms_nrm(sentence_summary) + (1 - B) * rms_nrm(token_t) ) * target
+    # while the value path still consumes the live unmixed per-position hidden state.
+    # 0.0 (default) = pure per-token routing on instruction tokens, byte-identical legacy.
+    vlm_instr_anchor_weight: float = 0.0
+    # Learned attention pooling for the instruction sentence summary. When True, replaces the
+    # uniform token mean over instruction positions with a zero-initialized learned attention
+    # scorer (linear -> masked softmax over valid instruction tokens; uniform 1/L at step 0),
+    # trained during router warm-ups and frozen downstream. Applies to the VLM anchored router
+    # summary and (when `expert_anchor_pool="text"`) the expert anchor summary.
+    # Default False = uniform mean pooling, byte-identical legacy.
+    instr_attn_pool: bool = False
     # INTERNAL (set by the attach path on the derived per-side config; not a CLI knob):
     # when > 0 on a module's cfg, that module applies memory to the last-N positions only.
     text_span: int = 0
@@ -381,6 +400,14 @@ class MemoryLayerConfig:
         if self.frozen_prepass and not self.use_frozen_base_input_features:
             raise ValueError(
                 "memory_layer.frozen_prepass requires use_frozen_base_input_features=true."
+            )
+        if not (0.0 <= float(self.vlm_instr_anchor_weight) <= 1.0):
+            raise ValueError(
+                f"memory_layer.vlm_instr_anchor_weight must be in [0, 1], got {self.vlm_instr_anchor_weight}"
+            )
+        if float(self.vlm_instr_anchor_weight) > 0.0 and self.vlm_router_pool != "anchored":
+            raise ValueError(
+                "memory_layer.vlm_instr_anchor_weight > 0 requires vlm_router_pool='anchored'"
             )
         # E61 share-group validation — at CONFIG time for the same reason as the
         # placement rule above (the load path swallows attach-time exceptions).

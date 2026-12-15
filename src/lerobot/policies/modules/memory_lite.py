@@ -1817,6 +1817,20 @@ class MLPPlusMemory(nn.Module):
         self.route_once = bool(getattr(cfg, "vlm_route_once", True))
         if self.router_pool not in ("", "anchored", "state"):
             raise ValueError(f"unknown vlm_router_pool mode: {self.router_pool!r}")
+        self.vlm_instr_anchor_w = (
+            float(getattr(cfg, "vlm_instr_anchor_weight", 0.0) or 0.0) if self.text_span > 0 else 0.0
+        )
+        if not (0.0 <= self.vlm_instr_anchor_w <= 1.0):
+            raise ValueError(f"vlm_instr_anchor_weight must be in [0, 1], got {self.vlm_instr_anchor_w}")
+        if self.vlm_instr_anchor_w > 0.0 and self.router_pool != "anchored":
+            raise ValueError("vlm_instr_anchor_weight > 0 requires vlm_router_pool='anchored'")
+        self.instr_attn_pool = bool(getattr(cfg, "instr_attn_pool", False))
+        self.instr_pool_scorer = None
+        if self.text_span > 0 and self.router_pool == "anchored" and self.instr_attn_pool:
+            self.instr_pool_scorer = nn.Linear(dim, 1, bias=False)
+            nn.init.zeros_(self.instr_pool_scorer.weight)
+            for p in self.instr_pool_scorer.parameters():
+                p.pk_query_proj_param = True
         # E49 image-span pooled routing: side of the per-camera region grid (0 = off).
         # Requires the anchored pooled mode (the design is instr-anchor + region offset).
         self.image_regions = int(getattr(cfg, "image_regions", 0) or 0) if self.text_span > 0 else 0
@@ -1840,6 +1854,7 @@ class MLPPlusMemory(nn.Module):
             raise ValueError(f"unknown expert_anchor_pool mode: {self.expert_anchor!r}")
         self.expert_anchor_w = float(getattr(cfg, "expert_anchor_weight", 0.5))
         self.anchor_proj = None
+        self.anchor_pool_scorer = None
         if self.expert_anchor:
             if not (0.0 <= self.expert_anchor_w <= 1.0):
                 raise ValueError(
@@ -1850,8 +1865,15 @@ class MLPPlusMemory(nn.Module):
             for p in self.anchor_proj.parameters():
                 # Router group: trains in router warm-ups, frozen by freeze_memory_router.
                 p.pk_query_proj_param = True
+            if self.instr_attn_pool:
+                self.anchor_pool_scorer = nn.Linear(src, 1, bias=False)
+                nn.init.zeros_(self.anchor_pool_scorer.weight)
+                for p in self.anchor_pool_scorer.parameters():
+                    p.pk_query_proj_param = True
         self._ctx_anchor = None        # (B, src) detached pooled instr hidden
         self._ctx_anchor_valid = None  # (B,) bool — rows with a usable instruction span
+        self._ctx_anchor_tokens = None  # (B, L_i, src) detached instr token hiddens (when instr_attn_pool)
+        self._ctx_anchor_mask = None    # (B, L_i) bool mask for _ctx_anchor_tokens
         self._warned_anchor_stale = False
         # Frozen-base routing, inference path (suffix-only denoise forward): the
         # dual pass is driven by plain module state because the HF layer stack
@@ -1890,14 +1912,37 @@ class MLPPlusMemory(nn.Module):
             )
         return self._frozen_stash.pop(0)
 
-    def set_expert_anchor(self, pooled: torch.Tensor | None, valid: torch.Tensor | None = None):
+    def set_expert_anchor(
+        self,
+        pooled: torch.Tensor | None,
+        valid: torch.Tensor | None = None,
+        toks: torch.Tensor | None = None,
+        tmask: torch.Tensor | None = None,
+    ):
         """E52: install the pooled LM instruction hidden for this wrapper's paired LM
-        layer. Overwrite semantics (duplicate prefix passes — VLM frozen pass A,
+        layer (plus optional detached per-token instruction hiddens when instr_attn_pool
+        is enabled). Overwrite semantics (duplicate prefix passes — VLM frozen pass A,
         grad-checkpoint recompute — recompute the identical value at anchor layers,
         which all sit below the VLM memory min). Persists across the suffix-only
         denoise passes at inference; the next prefix pass refreshes it."""
         self._ctx_anchor = pooled
         self._ctx_anchor_valid = valid
+        self._ctx_anchor_tokens = toks
+        self._ctx_anchor_mask = tmask
+
+    def _pool_instr(self, bf: torch.Tensor, imask: torch.Tensor, scorer: nn.Linear | None) -> torch.Tensor:
+        """Pool instruction tokens (B, T, D) fp32 under bool mask (B, T) -> (B, D) fp32.
+        With scorer=None, computes the uniform mean. With a zero-initialized scorer, step-0
+        softmax weights are uniform 1/L (numerically identical to the uniform mean)."""
+        if scorer is None:
+            m = imask.unsqueeze(-1).float()
+            return (bf * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)
+        scores = scorer(bf.to(dtype=scorer.weight.dtype)).float().squeeze(-1)
+        has_any = imask.any(dim=1, keepdim=True)
+        safe_mask = torch.where(has_any, imask, torch.ones_like(imask))
+        scores = scores.masked_fill(~safe_mask, -1e9)
+        weights = torch.softmax(scores, dim=1) * imask.float()
+        return (bf * weights.unsqueeze(-1)).sum(dim=1)
 
     def _mix_expert_anchor(self, base: torch.Tensor) -> torch.Tensor:
         """Anchored composite routing features (E52):
@@ -1918,6 +1963,17 @@ class MLPPlusMemory(nn.Module):
                 )
                 self._warned_anchor_stale = True
             return base
+        if (
+            self.anchor_pool_scorer is not None
+            and self._ctx_anchor_tokens is not None
+            and self._ctx_anchor_mask is not None
+            and self._ctx_anchor_tokens.shape[0] == base.shape[0]
+        ):
+            a = self._pool_instr(
+                self._ctx_anchor_tokens.to(device=base.device).float(),
+                self._ctx_anchor_mask.to(device=base.device),
+                self.anchor_pool_scorer,
+            )
         bw = self.expert_anchor_w
         bf = base.float()
         tok_rms = bf.pow(2).mean(dim=-1).sqrt()            # (B, T)
@@ -1937,29 +1993,31 @@ class MLPPlusMemory(nn.Module):
         value path always consumes the live per-position hidden.
 
         base: (B, T, D) routing features on the batch-max valid slice; vm2: (B, T) bool.
-        Instruction positions [0, b_i) keep per-token keys. Every position from the
-        boundary on (", State: ..." + tail) shares ONE per-sample key from RMS-normalized
-        region means: "anchored" = a*nrm(instr pool) + b*nrm(state pool); "state" =
-        nrm(state pool). Instr pool skips the constant "<bos> Task :" prefix (3 tokens);
-        state pool skips the ", State :" markers (3) and the ";\\nAction: " tail (5).
-        The composite is rescaled to the batch-mean valid-token RMS so keys stay
-        in-distribution for the query projection. Rows without a usable boundary
-        (marker missing / degenerate spans) fall back to per-token keys.
+        Instruction positions [0, b_i) keep per-token keys (or sentence-anchored mixed keys
+        when vlm_instr_anchor_weight > 0). Every position from the boundary on (", State: ..."
+        + tail) shares ONE per-sample key from RMS-normalized region means: "anchored" =
+        a*nrm(instr pool) + b*nrm(state pool); "state" = nrm(state pool). Instr pool skips
+        the constant "<bos> Task :" prefix (3 tokens); state pool skips the ", State :"
+        markers (3) and the ";\\nAction: " tail (5). The composite is rescaled to the
+        batch-mean valid-token RMS so keys stay in-distribution for the query projection.
+        Rows without a usable boundary fall back to per-token keys.
         """
         comp = self._pooled_components(base, vm2)
         if comp is None:
             return base
-        k, il, v, row_ok = comp
+        k, il, v, row_ok, r_instr = comp
         B, T, D = base.shape
         pos = torch.arange(T, device=base.device).unsqueeze(0)
         bmask = (pos >= il.unsqueeze(1)) & vm2 & row_ok.unsqueeze(1)
-        out = torch.where(bmask.unsqueeze(-1), k.unsqueeze(1).expand(B, T, D), base.float())
+        base_i = r_instr if r_instr is not None else base
+        out = torch.where(bmask.unsqueeze(-1), k.unsqueeze(1).expand(B, T, D), base_i.float())
         return out.to(base.dtype)
 
     def _pooled_components(self, base: torch.Tensor, vm2: torch.Tensor):
-        """Shared math for the pooled router modes: returns (k, instr_len, valid, row_ok)
-        with k the (B, C) float32 shared state-region key, or None when no row has a
-        usable instruction/state boundary (callers fall back to per-token routing)."""
+        """Shared math for the pooled router modes: returns (k, instr_len, valid, row_ok, r_instr)
+        with k the (B, C) float32 shared state-region key and r_instr the optional (B, T, C)
+        sentence-mixed instruction router keys (None when vlm_instr_anchor_weight == 0),
+        or None when no row has a usable instruction/state boundary."""
         il = getattr(self, "_ctx_instr_len", None)
         B, T, D = base.shape
         if il is None or il.shape[0] != B:
@@ -1994,11 +2052,19 @@ class MLPPlusMemory(nn.Module):
         vmf = vm2.float()
         target = (bf.pow(2).mean(-1).sqrt() * vmf).sum(dim=1) / vmf.sum(dim=1).clamp_min(1.0)
         k = _nrm(_pool(smask))
+        r_instr = None
         if self.router_pool == "anchored":
             a, b = self.router_pool_w
-            k = a * _nrm(_pool(imask)) + b * k
+            s_instr_nrm = _nrm(self._pool_instr(bf, imask, self.instr_pool_scorer))
+            k = a * s_instr_nrm + b * k
+            if self.vlm_instr_anchor_w > 0.0:
+                bw = self.vlm_instr_anchor_w
+                tok_nrm = _nrm(bf)
+                mixed_i = _nrm(bw * s_instr_nrm.unsqueeze(1) + (1.0 - bw) * tok_nrm) * target.view(B, 1, 1)
+                imask_ok = imask & row_ok.unsqueeze(1)
+                r_instr = torch.where(imask_ok.unsqueeze(-1), mixed_i, bf).to(base.dtype)
         k = _nrm(k) * target.unsqueeze(-1)
-        return k, il, v, row_ok
+        return k, il, v, row_ok, r_instr
 
     def _route_once_pooled(self, xs, rs, vm2, comp, lang_emb, task_ids, mask_losses=False,
                            queue_rows_per_sample=None):
@@ -2010,13 +2076,15 @@ class MLPPlusMemory(nn.Module):
         queues see each unique routing row once; usage/TF stats keep the served-
         position multiplicity via stat_repeat. Returns the assembled (B, T, out)
         span memory output, zeroed outside valid positions."""
-        k, il, v, row_ok = comp
+        k, il, v, row_ok, r_instr = comp
         B, T, C = xs.shape
         bmax = max(int(il.max().item()), 1)
         xc = torch.cat([k.to(xs.dtype).unsqueeze(1), xs[:, :bmax]], dim=1)
         rc = None
-        if rs is not None:
-            rc = torch.cat([k.to(rs.dtype).unsqueeze(1), rs[:, :bmax]], dim=1)
+        if rs is not None or r_instr is not None:
+            r_base = xs if rs is None else rs
+            r_tok = r_instr[:, :bmax] if r_instr is not None else r_base[:, :bmax]
+            rc = torch.cat([k.to(r_base.dtype).unsqueeze(1), r_tok.to(r_base.dtype)], dim=1)
         pos_i = torch.arange(bmax, device=xs.device).unsqueeze(0)
         instr_valid = (pos_i < il.unsqueeze(1)) & vm2[:, :bmax]
         mc = torch.cat(
@@ -2107,8 +2175,7 @@ class MLPPlusMemory(nn.Module):
         """RMS-normalized instruction pool (B, D) float32 (positions [3, il), the anchor)."""
         pos = torch.arange(base_lang.shape[1], device=base_lang.device).unsqueeze(0)
         imask = (pos >= 3) & (pos < il.unsqueeze(1)) & vm2
-        m = imask.unsqueeze(-1).float()
-        pool = (base_lang.float() * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)
+        pool = self._pool_instr(base_lang.float(), imask, self.instr_pool_scorer)
         return pool / pool.pow(2).mean(dim=-1, keepdim=True).sqrt().clamp_min(1e-6)
 
     def _route_once_pooled_img(self, x_full, r_full, xs, rs, vm2, comp, img_ctx, lang_emb, task_ids):
@@ -2116,7 +2183,7 @@ class MLPPlusMemory(nn.Module):
         key | instruction token) on the compact sequence [K_act image keys, state key,
         instruction tokens], palettes applied per-position via apply_shared_palette.
         Returns the full-prefix (B, S, out) memory output (zeros at unserved positions)."""
-        k_state, il, v, row_ok = comp
+        k_state, il, v, row_ok, r_instr = comp
         n_img, n_cam, n_act = img_ctx
         B, S, C = x_full.shape
         base_full = x_full if r_full is None else r_full
@@ -2129,8 +2196,9 @@ class MLPPlusMemory(nn.Module):
         bmax = max(int(il.max().item()), 1)
         xc = torch.cat([k_img.to(xs.dtype), k_state.to(xs.dtype).unsqueeze(1), xs[:, :bmax]], dim=1)
         rc = None
-        if rs is not None:
-            rc = torch.cat([k_img.to(rs.dtype), k_state.to(rs.dtype).unsqueeze(1), rs[:, :bmax]], dim=1)
+        if rs is not None or r_instr is not None:
+            r_tok = r_instr[:, :bmax] if r_instr is not None else base_lang[:, :bmax]
+            rc = torch.cat([k_img.to(base_lang.dtype), k_state.to(base_lang.dtype).unsqueeze(1), r_tok.to(base_lang.dtype)], dim=1)
         pos_i = torch.arange(bmax, device=xs.device).unsqueeze(0)
         instr_valid = (pos_i < il.unsqueeze(1)) & vm2[:, :bmax]
         mc = torch.cat([
@@ -2174,7 +2242,7 @@ class MLPPlusMemory(nn.Module):
         losses/queues weight each region key by its served-position count. Inactive
         camera positions are DROPPED from the mem input (valid tokens must be a
         contiguous prefix for the loss machinery). Pair with router_only_fast for VRAM."""
-        k_state, il, v, row_ok = comp
+        k_state, il, v, row_ok, _ = comp
         n_img, n_cam, n_act = img_ctx
         B, S, C = x_full.shape
         base_full = x_full if r_full is None else r_full
@@ -2480,6 +2548,9 @@ def attach_memory_to_layer_list(
                     p.data = p.data.to(device=base_device, dtype=torch.float32)
             else:
                 p.data = p.data.to(device=base_device, dtype=base_dtype)
+        for aux_mod in (layer.mlp.anchor_proj, layer.mlp.instr_pool_scorer, layer.mlp.anchor_pool_scorer):
+            if aux_mod is not None:
+                aux_mod.to(device=base_device, dtype=torch.float32)
 
     # ---- E61: shared-pair storage — alias each group's followers to its first layer.
     # Runs AFTER the wrap loop so member ordering never matters. Followers' just-built

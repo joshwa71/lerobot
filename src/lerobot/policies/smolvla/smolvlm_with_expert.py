@@ -160,6 +160,7 @@ class SmolVLMWithExpertModel(nn.Module):
         self._anchor_hooks: list = []
         self._anchor_lock = False
         self._anchor_pos_mask = None
+        self._anchor_lang_slice = None
         self._frozen_prefix_kv = None
         self._frozen_prefix_kv_bs = -1
         self._newline_token_id = None
@@ -331,7 +332,13 @@ class SmolVLMWithExpertModel(nn.Module):
                 m = pm.to(device=x.device).unsqueeze(-1).float()
                 pooled = (x.float() * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)
                 valid = pm.to(device=x.device).sum(dim=1) > 0
-            wrapper.set_expert_anchor(pooled.detach(), valid)
+                toks, tmask = None, None
+                if getattr(wrapper, "anchor_pool_scorer", None) is not None and self._anchor_lang_slice is not None:
+                    s0, s1 = self._anchor_lang_slice
+                    s1 = max(s1, s0 + 1)
+                    toks = x[:, s0:s1].detach()
+                    tmask = pm[:, s0:s1].to(device=x.device)
+            wrapper.set_expert_anchor(pooled.detach(), valid, toks=toks, tmask=tmask)
 
         return hook
 
@@ -375,6 +382,8 @@ class SmolVLMWithExpertModel(nn.Module):
             pm = torch.zeros(B, prefix_len, dtype=torch.bool, device=dev)
             pm[:, lang_start : lang_start + L] = pos < instr_len.unsqueeze(1)
             self._anchor_pos_mask = pm
+            max_il = int(instr_len.max().item()) if B > 0 else 0
+            self._anchor_lang_slice = (lang_start, lang_start + min(max(max_il, 1), L))
         if span_wrappers:
             state_start = lang_start + L
             t = torch.arange(L + n_state, device=dev).unsqueeze(0)
