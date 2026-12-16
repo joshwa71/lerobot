@@ -1051,3 +1051,73 @@ The sequential stage needs support for a sequence that spans two env suites (lib
   - `--policy.memory_layer.train_anchor_proj=true`: single-change arm adding `.mlp.anchor_proj.` to `is_router` so `W_a` trains during the 10,000-step router warm-up on `libero_mix_s0_pre` and freezes downstream.
 - **Instrument:** `warmup` (10,000 steps on `libero_mix_s0_pre`) → `audit` (all 60 held-out sequential tasks of `libero_mix_s0_seq`, 400 steps/task at value LR `1e-12`), scored against `cell_s2_mix_s0/audit` with `probe_collision_routing.py` (per-site `core50`/`effnum` and same-scene / same-arena / colliding-pair `wIoU`).
 
+### Entry 10 results (16 Dec 26): sentence-anchor mixing and trainable expert anchor projection
+
+Both 60-task held-out audits completed cleanly and were scored over the 40 `seq40` tasks (`780` pairs) against `cell_s2_mix_s0/audit` (`probe_collision_routing.py`; tables below include the two overnight follow-up warm-up probes described in the addendum).
+
+- **Non-permutation same-scene and same-arena overlap drops sharply on the targeted tower in each arm:**
+  - `wu_mix_s0_vlm_sentmix` cuts `libero_90` same-scene VLM `wIoU` (excluding word-order permutation `e16..e17`) from `0.178` to `0.091` (`e12..e26` `0.153 → 0.026`, `e8..e28` `0.249 → 0.025`, `e19..e28` `0.189 → 0.044`, `e30..e36` `0.219 → 0.064`) and same-arena VLM `wIoU` from `0.0622` to `0.0216`.
+  - `wu_mix_s0_train_ancproj` cuts `libero_90` same-scene expert `wIoU` (excluding `e16..e17`) by 3.5× from `0.150` to `0.043` (`e8..e28` `0.186 → 0.012`, `e19..e28` `0.176 → 0.029`, `e12..e26` `0.219 → 0.042`, `e14..e26` `0.195 → 0.041`, `e30..e36` `0.208 → 0.066`) and same-arena expert `wIoU` by 5.8× from `0.0520` to `0.0089`, while leaving VLM routing unchanged (`V5..V13` `core50` `629–1236`).
+- **Two failure modes exposed in both arms:**
+  1. **Intra-task footprint collapse (`core50` compression):** under unweighted mean inter-task separation (`margin = 0`) and same-task query pull (`SupCon` with `contrastive_negatives_only = false`), adding a strong task-constant sentence term causes `query_proj` to suppress time-varying token/state variance. In `wu_mix_s0_vlm_sentmix`, VLM `mean core50` drops 5.5× to `114–215` (`min 55–84`, `min effnum 166–235`) and shallow expert `E4..E8` drops to `245–374`. In `wu_mix_s0_train_ancproj`, expert `mean core50` drops 6–9.5× to `99–145` (`min 83–96`, `min effnum 236–280`, below both the `core50 ≥ 400` and `min effnum ≥ 300` expert audit thresholds).
+  2. **Word-order permutation collision (`e16..e17`) worsens:** because both pooling paths remain position-symmetric over post-vision VLM layer-4/5 language tokens, `e16..e17` (`LIVING_ROOM_SCENE4` mirror bowls, identical word multiset) increases from `0.598 / 0.585` (`VLM / Exp`) to `0.700 / 0.658` in `wu_mix_s0_vlm_sentmix` and `0.598 / 0.761` in `wu_mix_s0_train_ancproj`.
+
+### Entry 10 addendum (16 Dec 26): overnight router warm-up probes (`wu_mix_s0_marginlp_w35` and `wu_mix_s0_bochner_pq`)
+
+To test whether the two failure modes above come from (a) unhinged mean separation + positive-pair contrastive pull on additive sentence-mixed queries vs (b) lack of pre-vision positional binding and factorized task/state addressing, two additional 10,000-step `warmup` + 60-task `audit` arms were run from `smolvla_mix_s0_base/stage1/050000`:
+
+1. **`wu_mix_s0_marginlp_w35` (`configs/wu_mix_s0_marginlp_w35.sh`):** combines both Entry 10 query paths at mix weight `0.35` (`vlm_instr_anchor_weight=0.35`, `expert_anchor_weight=0.35`, `instr_attn_pool=true`, `train_anchor_proj=true`), switches `SupCon` to `contrastive_negatives_only=true`, and replaces unweighted mean inter-task separation with a per-task margin-hinged $L_2$ violation norm (`routing_separation_margin=0.05`, `routing_separation_power=2.0`, penalizing `‖relu(sim − 0.05)‖₂` per task so already-separated background pairs exert zero gradient).
+2. **`wu_mix_s0_bochner_pq` (`configs/wu_mix_s0_bochner_pq.sh`):** factorizes Product-Key routing (`pq_bochner_rff=true`) across the two subkey halves instead of additively mixing sentence and state features:
+   - **Half 1 (`q₁, K₁`, 256 subkeys/head):** routes on pre-vision `embed_language_tokens(lang_tokens)` centered by the vocabulary mean `embed_tokens.weight.mean(0)`, position-bound via per-token circular shift `roll(u_t, 37 · t)` (summed over valid instruction tokens without pre-RFF RMS normalization so shared template tokens cancel identically in `V_A − V_B` and within-task visual frame drift is zero), projected through fixed CPU-seeded Bochner Random Fourier Features (`pq_bochner_gamma=1.4`, `pq_bochner_seed=17`), and regularized during warm-up (`pq_bochner_inv_tau=8.0`, `pq_bochner_margin=0.03`, `vlm_pq_s1_row_band=[6,10]`, `pq_s1_row_band=[3,6]`, `routing_inter_task_separation_weight=4.0`, `routing_intra_task_locality_weight=2.0`, `routing_global_balance_weight=2.0`, `contrastive_loss_weight=0.0`).
+   - **Half 2 (`q₂, K₂`, 256 subkeys/head):** routes strictly on unmixed layer-local token/state features (`vlm_router_pool=state`, `expert_anchor_pool=""`), regularized only for column balance and sharpness (`pq_s2_ratio=0.3375` expert, `vlm_pq_s2_ratio=1.5`).
+
+**1. Per-site capacity across the 40 `seq40` tasks (`mean core50 (min)` / `min effnum`, bank = `65,536`; `probe_collision_routing.py`):**
+
+| Site | `cell_s2_mix_s0` (ref) | `wu_mix_s0_vlm_sentmix` | `wu_mix_s0_train_ancproj` | `wu_mix_s0_marginlp_w35` | `wu_mix_s0_bochner_pq` |
+|---|---|---|---|---|---|
+| `V5` | 630 (175) / 457 | 114 (55) / 166 | 629 (171) / 450 | 182 (80) / 236 | **345 (153) / 388** |
+| `V7` | 702 (177) / 488 | 136 (61) / 182 | 702 (182) / 498 | 218 (102) / 293 | **353 (155) / 401** |
+| `V9` | 806 (253) / 666 | 157 (62) / 183 | 812 (253) / 658 | 245 (95) / 269 | **350 (153) / 401** |
+| `V11` | 977 (334) / 831 | 175 (80) / 232 | 973 (330) / 835 | 292 (83) / 246 | **346 (153) / 405** |
+| `V13` | 1235 (475) / 1030 | 215 (84) / 235 | 1236 (473) / 1042 | 356 (97) / 289 | **347 (147) / 383** |
+| `E4` | 590 (149) / 443 | 245 (119) / 349 | 99 (83) / 236 | 211 (123) / 362 | **1182 (421) / 1147** |
+| `E6` | 675 (164) / 482 | 259 (119) / 358 | 110 (88) / 252 | 240 (141) / 414 | **1089 (325) / 917** |
+| `E8` | 876 (279) / 720 | 374 (139) / 414 | 122 (85) / 247 | 275 (140) / 419 | **680 (264) / 748** |
+| `E10` | 905 (261) / 710 | 409 (122) / 365 | 125 (92) / 268 | 264 (143) / 427 | **692 (253) / 718** |
+| `E12` | 1286 (235) / 635 | 462 (141) / 421 | 134 (92) / 271 | 246 (121) / 362 | **643 (241) / 657** |
+| `E14` | 1376 (337) / 870 | 686 (180) / 496 | 145 (96) / 280 | 236 (121) / 356 | **619 (213) / 593** |
+
+**2. Pairwise weighted read IoU (`VLM / Exp / All`) by scene bucket and top `seq40` colliding pairs (`780` pairs):**
+
+| Bucket / Pair | n | `cell_s2_mix_s0` (ref) | `wu_mix_s0_vlm_sentmix` | `wu_mix_s0_train_ancproj` | `wu_mix_s0_marginlp_w35` | `wu_mix_s0_bochner_pq` |
+|---|---|---|---|---|---|---|
+| All 780 pairs | 780 | 0.0427 / 0.0470 / 0.0450 | 0.0115 / 0.0228 / 0.0177 | 0.0427 / 0.0069 / 0.0232 | 0.0162 / 0.0132 / 0.0146 | **0.0068 / 0.0190 / 0.0135** |
+| Exact same scene (`libero_90`) | 12 | 0.2131 / 0.1863 / 0.1985 | 0.1416 / 0.1490 / 0.1456 | 0.2136 / 0.1023 / 0.1529 | 0.1572 / 0.1083 / 0.1305 | **0.0125 / 0.0235 / 0.0185** |
+| Exact same scene (`libero_ext`) | 3 | 0.0283 / 0.0662 / 0.0490 | 0.0061 / 0.0237 / 0.0157 | 0.0283 / 0.0049 / 0.0155 | 0.0108 / 0.0158 / 0.0135 | **0.0046 / 0.0226 / 0.0144** |
+| Diff scene, same `l90` arena | 76 | 0.0622 / 0.0520 / 0.0567 | 0.0216 / 0.0323 / 0.0274 | 0.0624 / 0.0089 / 0.0332 | 0.0251 / 0.0137 / 0.0189 | **0.0072 / 0.0164 / 0.0123** |
+| Non-same-arena background | 689 | 0.0376 / 0.0439 / 0.0411 | 0.0081 / 0.0196 / 0.0144 | 0.0376 / 0.0050 / 0.0198 | 0.0128 / 0.0114 / 0.0121 | **0.0066 / 0.0192 / 0.0135** |
+| `e16..e17` (`LR_SCENE4` mirror bowls, −94) | 1 | 0.5976 / 0.5849 / 0.5907 | 0.7004 / 0.6584 / 0.6775 | 0.5977 / 0.7605 / 0.6865 | 0.6810 / 0.7163 / 0.7003 | **0.0288 / 0.0380 / 0.0338** |
+| `e06..e34` (`KITCHEN_SCENE2` bowls, −67) | 1 | 0.1437 / 0.2209 / 0.1858 | 0.0886 / 0.1689 / 0.1324 | 0.1438 / 0.1037 / 0.1219 | 0.0259 / 0.0095 / 0.0169 | **0.0083 / 0.0248 / 0.0173** |
+| `e30..e36` (`STUDY_SCENE4` books, −67) | 1 | 0.2190 / 0.2081 / 0.2130 | 0.0642 / 0.0661 / 0.0653 | 0.2196 / 0.0660 / 0.1358 | 0.1030 / 0.0694 / 0.0847 | **0.0176 / 0.0218 / 0.0199** |
+| `e12..e26` (`KITCHEN_SCENE1/10` drawer, −58) | 1 | 0.1530 / 0.2187 / 0.1888 | 0.0259 / 0.0932 / 0.0626 | 0.1535 / 0.0418 / 0.0926 | 0.0250 / 0.0079 / 0.0157 | **0.0152 / 0.0284 / 0.0224** |
+| `e19..e28` (`LR_SCENE5/6` mugs, −43) | 1 | 0.1894 / 0.1758 / 0.1820 | 0.0443 / 0.0997 / 0.0745 | 0.1908 / 0.0288 / 0.1025 | 0.0366 / 0.0210 / 0.0281 | **0.0125 / 0.0231 / 0.0183** |
+| `e28..e31` (`LR_SCENE6/5` mugs, −36) | 1 | 0.1507 / 0.1332 / 0.1412 | 0.0170 / 0.0313 / 0.0248 | 0.1522 / 0.0055 / 0.0722 | 0.0105 / 0.0055 / 0.0078 | **0.0057 / 0.0032 / 0.0043** |
+| `e08..e28` (`LR_SCENE6` red/white mug, −31) | 1 | 0.2485 / 0.1864 / 0.2147 | 0.0250 / 0.0408 / 0.0336 | 0.2495 / 0.0122 / 0.1201 | 0.0119 / 0.0065 / 0.0090 | **0.0250 / 0.0386 / 0.0324** |
+| `e08..e31` (`LR_SCENE6/5` red mug, −29) | 1 | 0.3269 / 0.3032 / 0.3140 | 0.3851 / 0.3135 / 0.3460 | 0.3275 / 0.1333 / 0.2216 | 0.4473 / 0.2255 / 0.3263 | **0.0258 / 0.0278 / 0.0269** |
+| `e14..e26` (`KITCHEN_SCENE10` top, −27) | 1 | 0.1430 / 0.1950 / 0.1714 | 0.0416 / 0.1032 / 0.0752 | 0.1438 / 0.0412 / 0.0879 | 0.0505 / 0.0386 / 0.0440 | **0.0093 / 0.0238 / 0.0172** |
+| `e08..e19` (`LR_SCENE6/5` mugs, −25) | 1 | 0.1440 / 0.1047 / 0.1226 | 0.0260 / 0.0428 / 0.0352 | 0.1459 / 0.0173 / 0.0758 | 0.0175 / 0.0175 / 0.0175 | **0.0146 / 0.0279 / 0.0219** |
+| `e11..e37` (`KITCHEN_SCENE4` drawer, −25) | 1 | 0.2036 / 0.1052 / 0.1499 | 0.2499 / 0.1531 / 0.1971 | 0.2040 / 0.0404 / 0.1148 | 0.3150 / 0.1109 / 0.2037 | **0.0102 / 0.0333 / 0.0228** |
+
+**3. Simulated 60-task hard-veto (`u = 1`) shared-table lock and writable read share `ω` across all 60 `libero_mix_s0_seq` tasks:**
+
+| Arm | Lock at K = 40 (`VLM / Exp`) | Lock at K = 60 (`VLM / Exp`) | `ω_18` (`e17` after `e16`) | `ω_40` | `ω_60` | `min_{1..60} ω_k` |
+|---|---|---|---|---|---|---|
+| `cell_s2_mix_s0` (ref) | 46.8% / 50.4% | 56.1% / 60.4% | 0.380 | 0.340 | 0.276 | 0.208 |
+| `wu_mix_s0_vlm_sentmix` | 13.2% / 27.4% | 18.5% / 35.3% | 0.460 | 0.666 | 0.624 | 0.460 |
+| `wu_mix_s0_train_ancproj` | 46.8% / 9.8% | 56.1% / 13.7% | 0.431 | 0.568 | 0.563 | 0.374 |
+| `wu_mix_s0_marginlp_w35` | 20.2% / 18.4% | 28.2% / 25.7% | 0.465 | 0.718 | 0.608 | 0.465 |
+| `wu_mix_s0_bochner_pq` | **28.2% / 43.2%** | **37.8% / 54.9%** | **0.714** | **0.611** | **0.520** | **0.403** |
+
+- **`wu_mix_s0_marginlp_w35`** recovers `min effnum` above the `150` VLM / `300` expert floors (`236–293` VLM, `356–427` expert) and reduces noun-distinct same-scene collisions across both towers (`e6..e34` `0.017`, `e12..e26` `0.016`, `e8..e28` `0.009`), while expert `mean core50` remains `211–275` (`< 400`) and word-order / spatial-modifier pairs remain unseparated (`e16..e17` `0.700`, `e8..e31` `0.326`).
+- **`wu_mix_s0_bochner_pq`** clears every E62 audit threshold across all 11 sites (`expert mean core50 619–1182 ≥ 400`, `expert min effnum 593–1147 ≥ 300`, `expert bgIoU 0.0190 ≤ 0.10`, `VLM min effnum 383–405 ≥ 150`, `60-task VLM off-diagonal max 0.097 < 0.45`), reduces `libero_90` same-scene `wIoU` by 10.7× (`0.1985 → 0.0185`, matching cross-arena background `0.0135`), separates `e16..e17` (`0.5907 → 0.0338`) and `e8..e31` (`0.3140 → 0.0269`), lifts `e17`'s post-`e16` writable read share `ω_18` from `0.380` to `0.714`, and maintains `ω_60 = 0.520` (`min_{1..60} ω_k = 0.403`) across all 60 tasks. `wu_mix_s0_bochner_pq/aphase` is running on `libero_mix_s0_pre`.
+
