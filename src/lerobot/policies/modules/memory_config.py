@@ -163,6 +163,12 @@ class MemoryLayerConfig:
     # - global_balance: penalize collapse of the aggregate distribution
     routing_intra_task_locality_weight: float = 0.0
     routing_inter_task_separation_weight: float = 0.0
+    # Optional margin m >= 0 and generalized Lp exponent p >= 1 for inter-task separation:
+    # penalizes ||relu(sim_i - m)||_p per task instead of the unweighted mean over all pairs,
+    # avoiding Cauchy-Schwarz footprint shrinkage on already-disjoint background pairs.
+    # Defaults (margin=0.0, power=1.0) preserve the exact legacy unweighted mean.
+    routing_separation_margin: float = 0.0
+    routing_separation_power: float = 1.0
     # Number of top subkeys per PQ half used to form joint candidates for the
     # routing loss. 0 means use mem_knn (matching retrieval exactly).
     routing_loss_topk: int = 0
@@ -323,6 +329,21 @@ class MemoryLayerConfig:
     # summary and (when `expert_anchor_pool="text"`) the expert anchor summary.
     # Default False = uniform mean pooling, byte-identical legacy.
     instr_attn_pool: bool = False
+    # Factorized Product-Key routing with pre-vision Bochner positional RFF on Half 1:
+    # Half 1 (q1, K1) routes on frame-invariant pre-vision circular-shift token-bound Random
+    # Fourier Features of the instruction tokens; Half 2 (q2, K2) routes strictly on RMS-normalized
+    # layer-local token/state features without sentence-anchor mixing. Default False = byte-identical.
+    pq_bochner_rff: bool = False
+    pq_bochner_src_dim: int = 960
+    pq_bochner_gamma: float = 1.4
+    pq_bochner_shift: int = 37
+    pq_bochner_seed: int = 17
+    pq_bochner_inv_tau: float = 8.0
+    pq_bochner_margin: float = 0.03
+    pq_s2_ratio: float = 0.3375
+    vlm_pq_s2_ratio: float = 1.5
+    pq_s1_row_band: List[float] = field(default_factory=lambda: [3.0, 6.0])
+    vlm_pq_s1_row_band: List[float] = field(default_factory=lambda: [6.0, 10.0])
     # INTERNAL (set by the attach path on the derived per-side config; not a CLI knob):
     # when > 0 on a module's cfg, that module applies memory to the last-N positions only.
     text_span: int = 0

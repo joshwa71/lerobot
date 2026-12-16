@@ -288,6 +288,8 @@ class SmolVLMWithExpertModel(nn.Module):
             vlm_value_input_noise_sigma=[],
             vlm_layers=[],
             expert_anchor_pool="",
+            pq_s2_ratio=float(getattr(cfg, "vlm_pq_s2_ratio", 1.5)),
+            pq_s1_row_band=list(getattr(cfg, "vlm_pq_s1_row_band", [6.0, 10.0]) or [6.0, 10.0]),
             share_groups=list(getattr(cfg, "vlm_share_groups", []) or []),
             vlm_share_groups=[],
         )
@@ -363,10 +365,12 @@ class SmolVLMWithExpertModel(nn.Module):
         key under vlm_router_pool; the pools skip the newline, as pi05's skip its markers.
         The expert anchor pools the same instruction tokens.
         """
-        span_wrappers = [
-            m for _, m in self._memory_wrappers()[1] if int(getattr(m, "text_span", 0) or 0) > 0
+        exp_wrappers, vlm_wrappers = self._memory_wrappers()
+        span_wrappers = [m for _, m in vlm_wrappers if int(getattr(m, "text_span", 0) or 0) > 0]
+        bochner_wrappers = [
+            m for _, m in (exp_wrappers + vlm_wrappers) if getattr(getattr(m, "mem", None), "pq_bochner_rff", False)
         ]
-        if not span_wrappers and not self._anchor_hooks:
+        if not span_wrappers and not self._anchor_hooks and not bochner_wrappers:
             return
         lm = lang_masks.bool()
         B, L = lm.shape
@@ -378,6 +382,22 @@ class SmolVLMWithExpertModel(nn.Module):
         last = lang_tokens.gather(1, (n_valid - 1).clamp(min=0).unsqueeze(1)).squeeze(1)
         has_nl = (n_valid > 0) & (last == self._get_newline_token_id())
         instr_len = n_valid - has_nl.long()
+        if bochner_wrappers:
+            with torch.no_grad():
+                mu_vocab = (
+                    self.get_vlm_model().text_model.embed_tokens.weight.detach().float().mean(dim=0, keepdim=True)
+                )
+                emb_tok = self.embed_language_tokens(lang_tokens).float()
+                imask_b = (pos < instr_len.unsqueeze(1)) & lm
+                shift_step = int(getattr(bochner_wrappers[0].mem, "pq_bochner_shift", 37) or 37)
+                max_il_b = int(instr_len.max().item()) if B > 0 else 0
+                v_bochner = torch.zeros(B, emb_tok.shape[-1], device=dev, dtype=torch.float32)
+                for t_i in range(min(max_il_b, L)):
+                    mt = imask_b[:, t_i].float().unsqueeze(-1)
+                    ut = nn.functional.normalize(emb_tok[:, t_i] - mu_vocab, p=2, dim=-1) * mt
+                    v_bochner = v_bochner + torch.roll(ut, shifts=shift_step * t_i, dims=-1)
+            for m in bochner_wrappers:
+                m.mem._ctx_bochner_v = v_bochner
         if self._anchor_hooks:
             pm = torch.zeros(B, prefix_len, dtype=torch.bool, device=dev)
             pm[:, lang_start : lang_start + L] = pos < instr_len.unsqueeze(1)

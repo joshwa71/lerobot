@@ -265,6 +265,31 @@ class HashingMemoryLite(nn.Module):
         self.routing_loss_topk = max(0, int(getattr(cfg, "routing_loss_topk", 0)))
         self.routing_intra_task_min_support = max(0, int(getattr(cfg, "routing_intra_task_min_support", 0)))
         self.routing_intra_task_max_support = max(0, int(getattr(cfg, "routing_intra_task_max_support", 0)))
+        self.routing_separation_margin = max(0.0, float(getattr(cfg, "routing_separation_margin", 0.0) or 0.0))
+        self.routing_separation_power = max(1.0, float(getattr(cfg, "routing_separation_power", 1.0) or 1.0))
+
+        # Factorized Product-Key routing with pre-vision Bochner positional RFF on Half 1.
+        # Kept as plain attrs (not buffers) so the forward's dtype-sync loop never casts
+        # float32 RFF projections or int64 queue labels to bf16 and checkpoints stay key-compatible.
+        self.pq_bochner_rff = bool(getattr(cfg, "pq_bochner_rff", False))
+        self.pq_bochner_src_dim = int(getattr(cfg, "pq_bochner_src_dim", 960) or 960)
+        self.pq_bochner_gamma = float(getattr(cfg, "pq_bochner_gamma", 1.4))
+        self.pq_bochner_shift = int(getattr(cfg, "pq_bochner_shift", 37) or 37)
+        self.pq_bochner_seed = int(getattr(cfg, "pq_bochner_seed", 17))
+        self.pq_bochner_inv_tau = float(getattr(cfg, "pq_bochner_inv_tau", 8.0))
+        self.pq_bochner_margin = float(getattr(cfg, "pq_bochner_margin", 0.03))
+        self.pq_s2_ratio = float(getattr(cfg, "pq_s2_ratio", 0.3375))
+        _rb = list(getattr(cfg, "pq_s1_row_band", [3.0, 6.0]) or [3.0, 6.0])
+        self.pq_s1_min_rows = float(_rb[0])
+        self.pq_s1_max_rows = float(_rb[1] if len(_rb) > 1 else _rb[0])
+        self._bochner_W_rff = None
+        self._bochner_b_rff = None
+        self._ctx_bochner_v = None
+        self._bochner_q1_queue = None
+        self._bochner_q1_labels = None
+        self._bochner_q1_ptr = 0
+        self._bochner_q1_count = 0
+        self._pending_bochner_q1: list[tuple[torch.Tensor, torch.Tensor]] = []
 
         # Optional cross-batch FIFO queue for sample-wise contrastive.
         # Kept as plain attrs (not buffers) to avoid dtype casting side effects.
@@ -588,6 +613,10 @@ class HashingMemoryLite(nn.Module):
             for q_rows, labels, rows_per_sample, sample_rows in self._pending_routing_batches:
                 self._enqueue_routing_queries(q_rows, labels, rows_per_sample, sample_rows)
             self._pending_routing_batches.clear()
+        if self._pending_bochner_q1:
+            for q1_b, labels in self._pending_bochner_q1:
+                self._enqueue_bochner_q1(q1_b, labels)
+            self._pending_bochner_q1.clear()
 
     # ── Routing-separation cross-batch queue ───────────────────────────
     def _ensure_routing_queue(self, device: torch.device, dtype: torch.dtype, rows_per_sample: int) -> None:
@@ -838,61 +867,73 @@ class HashingMemoryLite(nn.Module):
         # only in the pretrain loop (lerobot_train.py), so in the sequential loop the
         # pending list would otherwise grow every step and OOM (~1k steps).
         router_trainable = self._router_trainable()
-        # Token-mask (E44 pad fix): valid tokens are a CONTIGUOUS PREFIX of the span (the
-        # tokenized language field pads at the tail), so the loss/queue machinery runs on a
-        # rectangular [:, :Tv] slice (Tv = min valid count in the batch) — pads never reach
-        # the contrastive means, routing histograms, or the cross-batch queues.
-        q_loss, T_loss = query, T
-        loss_rows = None  # (B, T) bool in masked-loss mode
-        if token_mask is not None and T > 1:
-            if mask_losses:
-                loss_rows = token_mask.reshape(B, T).to(device=device, dtype=torch.bool)
-            else:
-                tv = max(int(token_mask.sum(dim=1).min().item()), 1)
-                if tv < T:
-                    q_loss = query.view(B, T, self.heads, self.k_dim)[:, :tv].reshape(B * tv * self.heads, self.k_dim)
-                    T_loss = tv
-        if self.training and self.contrastive_loss_weight > 0 and task_ids is not None and router_trainable:
-            if self.contrastive_method == "sample":
-                self.last_contrastive_loss = self._compute_sample_contrastive_loss(
-                    q_loss, B, T_loss, task_ids, row_mask=loss_rows)
-            else:
-                self.last_contrastive_loss = self._compute_contrastive_loss(
-                    q_loss, B, T_loss, task_ids, row_mask=loss_rows)
+        if self.pq_bochner_rff:
+            s1_full, s2_full = self._forward_bochner_pq(
+                xr=xr,
+                B=B,
+                T=T,
+                lang_emb=lang_emb,
+                task_ids=task_ids,
+                token_mask=token_mask,
+                mask_losses=mask_losses,
+                router_trainable=router_trainable,
+            )
+        else:
+            # Token-mask (E44 pad fix): valid tokens are a CONTIGUOUS PREFIX of the span (the
+            # tokenized language field pads at the tail), so the loss/queue machinery runs on a
+            # rectangular [:, :Tv] slice (Tv = min valid count in the batch) — pads never reach
+            # the contrastive means, routing histograms, or the cross-batch queues.
+            q_loss, T_loss = query, T
+            loss_rows = None  # (B, T) bool in masked-loss mode
+            if token_mask is not None and T > 1:
+                if mask_losses:
+                    loss_rows = token_mask.reshape(B, T).to(device=device, dtype=torch.bool)
+                else:
+                    tv = max(int(token_mask.sum(dim=1).min().item()), 1)
+                    if tv < T:
+                        q_loss = query.view(B, T, self.heads, self.k_dim)[:, :tv].reshape(B * tv * self.heads, self.k_dim)
+                        T_loss = tv
+            if self.training and self.contrastive_loss_weight > 0 and task_ids is not None and router_trainable:
+                if self.contrastive_method == "sample":
+                    self.last_contrastive_loss = self._compute_sample_contrastive_loss(
+                        q_loss, B, T_loss, task_ids, row_mask=loss_rows)
+                else:
+                    self.last_contrastive_loss = self._compute_contrastive_loss(
+                        q_loss, B, T_loss, task_ids, row_mask=loss_rows)
 
-        s1_full, s2_full = self._compute_subkey_scores(query)
-        s1_loss, s2_loss = s1_full, s2_full
-        if T_loss != T:
-            def _slice_scores(sf):
-                # subkey scores are (bs=B*T, heads, n_keys); keep that layout after slicing
-                return sf.view(B, T, self.heads, -1)[:, :T_loss].reshape(B * T_loss, self.heads, -1)
-            s1_loss, s2_loss = _slice_scores(s1_full), _slice_scores(s2_full)
-        if self.training and task_ids is not None and router_trainable and (
-            self.routing_intra_task_locality_weight > 0
-            or self.routing_inter_task_separation_weight > 0
-            or self.routing_global_balance_weight > 0
-        ):
-            (
-                self.last_routing_intra_task_locality_loss,
-                self.last_routing_inter_task_similarity_loss,
-                self.last_routing_global_balance_loss,
-                self.last_routing_intra_task_entropy,
-                self.last_routing_intra_task_support,
-                self.last_routing_global_entropy,
-            ) = self._compute_routing_losses(s1_loss, s2_loss, B, T_loss, task_ids, row_mask=loss_rows)
-            self.last_routing_compactness_loss = self.last_routing_intra_task_locality_loss
-            self.last_routing_separation_loss = self.last_routing_inter_task_similarity_loss
-            self.last_routing_task_entropy = self.last_routing_intra_task_entropy
+            s1_full, s2_full = self._compute_subkey_scores(query)
+            s1_loss, s2_loss = s1_full, s2_full
+            if T_loss != T:
+                def _slice_scores(sf):
+                    # subkey scores are (bs=B*T, heads, n_keys); keep that layout after slicing
+                    return sf.view(B, T, self.heads, -1)[:, :T_loss].reshape(B * T_loss, self.heads, -1)
+                s1_loss, s2_loss = _slice_scores(s1_full), _slice_scores(s2_full)
+            if self.training and task_ids is not None and router_trainable and (
+                self.routing_intra_task_locality_weight > 0
+                or self.routing_inter_task_separation_weight > 0
+                or self.routing_global_balance_weight > 0
+            ):
+                (
+                    self.last_routing_intra_task_locality_loss,
+                    self.last_routing_inter_task_similarity_loss,
+                    self.last_routing_global_balance_loss,
+                    self.last_routing_intra_task_entropy,
+                    self.last_routing_intra_task_support,
+                    self.last_routing_global_entropy,
+                ) = self._compute_routing_losses(s1_loss, s2_loss, B, T_loss, task_ids, row_mask=loss_rows)
+                self.last_routing_compactness_loss = self.last_routing_intra_task_locality_loss
+                self.last_routing_separation_loss = self.last_routing_inter_task_similarity_loss
+                self.last_routing_task_entropy = self.last_routing_intra_task_entropy
 
-        # Stage per-token routing queries for the cross-batch separation queue
-        # (flushed after the optimizer step in the pretrain loop; skipped when the
-        # router is frozen so the pending list cannot leak — see note above).
-        if self.training and self.routing_query_queue > 0 and task_ids is not None and router_trainable:
-            if loss_rows is not None:
-                self._stage_routing_queries(q_loss, B, T_loss, task_ids, size_T=queue_rows_per_sample or T,
-                                            row_mask=loss_rows)
-            else:
-                self._stage_routing_queries(q_loss, B, T_loss, task_ids, size_T=T)
+            # Stage per-token routing queries for the cross-batch separation queue
+            # (flushed after the optimizer step in the pretrain loop; skipped when the
+            # router is frozen so the pending list cannot leak — see note above).
+            if self.training and self.routing_query_queue > 0 and task_ids is not None and router_trainable:
+                if loss_rows is not None:
+                    self._stage_routing_queries(q_loss, B, T_loss, task_ids, size_T=queue_rows_per_sample or T,
+                                                row_mask=loss_rows)
+                else:
+                    self._stage_routing_queries(q_loss, B, T_loss, task_ids, size_T=T)
 
         # Indices and scores
         scores, indices = self._get_indices_from_subkey_scores(s1_full, s2_full)  # (bs*heads, knn)
@@ -1602,12 +1643,10 @@ class HashingMemoryLite(nn.Module):
         if len(task_distributions) >= 2 and self.routing_inter_task_separation_weight > 0:
             task_stack = torch.stack(task_distributions)  # (num_tasks, heads, n_compact)
             task_norm = F.normalize(task_stack, p=2, dim=-1)
-            pair_sims: list[torch.Tensor] = []
-            for i in range(len(task_distributions)):
-                for j in range(i + 1, len(task_distributions)):
-                    pair_sims.append((task_norm[i] * task_norm[j]).sum(dim=-1).mean())
-            if pair_sims:
-                similarity_terms.append(torch.stack(pair_sims).mean())
+            n_t = len(task_distributions)
+            sim_mat = torch.einsum("ihs,jhs->ij", task_norm, task_norm) / self.heads
+            valid_mat = 1.0 - torch.eye(n_t, device=task_stack.device)
+            similarity_terms.append(self._aggregate_separation_similarity(sim_mat, valid_mat))
 
         # Global balance
         if len(task_distributions) >= 2 and self.routing_global_balance_weight > 0:
@@ -1756,13 +1795,13 @@ class HashingMemoryLite(nn.Module):
                 cur_ids_t = torch.tensor(cur_id_list, device=device).view(n_cur, 1)
                 ref_ids_t = torch.tensor(ref_id_list, device=device).view(1, n_ref)
                 valid = (cur_ids_t != ref_ids_t).float()
-                similarity = (sim * valid).sum() / valid.sum().clamp(min=1.0)
+                similarity = self._aggregate_separation_similarity(sim, valid)
             elif n_cur >= 2:
                 # Warmup (queue empty): current-vs-current.
                 cur_n = F.normalize(cur_h, p=2, dim=-1)
                 sim = torch.einsum("ihs,jhs->ij", cur_n, cur_n) / heads
                 valid = 1.0 - torch.eye(n_cur, device=device)
-                similarity = (sim * valid).sum() / valid.sum().clamp(min=1.0)
+                similarity = self._aggregate_separation_similarity(sim, valid)
 
         # ---- global balance (current histograms) ----
         global_balance = None
@@ -1775,6 +1814,209 @@ class HashingMemoryLite(nn.Module):
             global_entropy_mean = float(global_H.mean().item())
 
         return locality, similarity, global_balance, task_entropy_mean, task_support_mean, global_entropy_mean
+
+    def _aggregate_separation_similarity(self, sim: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+        margin = self.routing_separation_margin
+        power = self.routing_separation_power
+        if margin <= 0.0 and power == 1.0:
+            return (sim * valid).sum() / valid.sum().clamp(min=1.0)
+        u = F.relu(sim - margin) * valid
+        if power == 1.0:
+            return u.sum() / valid.sum().clamp(min=1.0)
+        eps_p = 1e-6
+        per_task = (u.pow(power).sum(dim=1) + eps_p ** power).pow(1.0 / power) - eps_p
+        return per_task.mean()
+
+    def _ensure_bochner_rff(self, device: torch.device, src_dim: int) -> tuple[torch.Tensor, torch.Tensor]:
+        half = self.k_dim // 2
+        out_dim = self.heads * half
+        if (
+            self._bochner_W_rff is None
+            or self._bochner_W_rff.shape != (src_dim, out_dim)
+            or self._bochner_W_rff.device != device
+        ):
+            gen = torch.Generator(device="cpu").manual_seed(self.pq_bochner_seed)
+            self._bochner_W_rff = torch.randn(src_dim, out_dim, generator=gen, dtype=torch.float32).to(device)
+            self._bochner_b_rff = (
+                torch.rand(1, out_dim, generator=gen, dtype=torch.float32) * (2.0 * math.pi)
+            ).to(device)
+        return self._bochner_W_rff, self._bochner_b_rff
+
+    @torch.no_grad()
+    def _enqueue_bochner_q1(self, q1_b: torch.Tensor, labels: torch.Tensor) -> None:
+        cap = max(self.routing_query_queue, 0)
+        if cap <= 0 or q1_b.numel() == 0:
+            return
+        half = self.k_dim // 2
+        device = q1_b.device
+        if (
+            self._bochner_q1_queue is None
+            or self._bochner_q1_queue.shape != (cap, self.heads, half)
+            or self._bochner_q1_queue.device != device
+        ):
+            self._bochner_q1_queue = torch.zeros((cap, self.heads, half), device=device, dtype=torch.float32)
+            self._bochner_q1_labels = torch.full((cap,), -1, device=device, dtype=torch.long)
+            self._bochner_q1_ptr = 0
+            self._bochner_q1_count = 0
+        q_det = q1_b.detach().float()
+        l_det = labels.detach().to(device=device, dtype=torch.long).view(-1)
+        n = q_det.shape[0]
+        if n >= cap:
+            self._bochner_q1_queue.copy_(q_det[-cap:])
+            self._bochner_q1_labels.copy_(l_det[-cap:])
+            self._bochner_q1_ptr = 0
+            self._bochner_q1_count = cap
+            return
+        ptr = self._bochner_q1_ptr
+        end = ptr + n
+        if end <= cap:
+            self._bochner_q1_queue[ptr:end] = q_det
+            self._bochner_q1_labels[ptr:end] = l_det
+        else:
+            first = cap - ptr
+            self._bochner_q1_queue[ptr:] = q_det[:first]
+            self._bochner_q1_labels[ptr:] = l_det[:first]
+            self._bochner_q1_queue[: end - cap] = q_det[first:]
+            self._bochner_q1_labels[: end - cap] = l_det[first:]
+        self._bochner_q1_ptr = end % cap
+        self._bochner_q1_count = min(cap, self._bochner_q1_count + n)
+
+    def _forward_bochner_pq(
+        self,
+        xr: torch.Tensor,
+        B: int,
+        T: int,
+        lang_emb: torch.Tensor | None,
+        task_ids: torch.Tensor | None,
+        token_mask: torch.Tensor | None,
+        mask_losses: bool,
+        router_trainable: bool,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Factorized Product-Key routing:
+          - Half 1 (q1, K1): frame-invariant pre-vision circular-shift token-bound Bochner RFF
+          - Half 2 (q2, K2): pure RMS-normalized layer-local token/state features
+        Retrieval top-k depends only on (s1, pq_s2_ratio * s2), keeping retrieval softmax
+        weights smooth across all knn slots while router losses use pq_bochner_inv_tau.
+        """
+        v_ctx = self._ctx_bochner_v
+        if v_ctx is None or v_ctx.shape[0] != B:
+            raise RuntimeError(
+                f"pq_bochner_rff enabled on {type(self).__name__} but _ctx_bochner_v is missing or "
+                f"mismatched (got {None if v_ctx is None else tuple(v_ctx.shape)}, expected batch B={B}); "
+                "call set_memory_context before forward."
+            )
+        device = xr.device
+        half = self.k_dim // 2
+        bs = B * T
+        v_f32 = v_ctx.to(device=device, dtype=torch.float32)
+        w_rff, b_rff = self._ensure_bochner_rff(device, v_f32.shape[-1])
+        phi = math.sqrt(2.0 / max(half, 1)) * torch.cos(self.pq_bochner_gamma * (v_f32 @ w_rff) + b_rff)
+        q1_b = F.normalize(phi.view(B, self.heads, half), p=2, dim=-1)  # (B, heads, half) fp32
+        q1 = q1_b.unsqueeze(1).expand(B, T, self.heads, half).reshape(bs, self.heads, half)
+
+        xr_f32 = xr.float()
+        xr_nrm = (xr_f32 * torch.rsqrt(xr_f32.pow(2).mean(dim=-1, keepdim=True) + 1e-12)).to(xr.dtype)
+        q_proj = self.query_proj(xr_nrm, lang_emb=lang_emb).view(bs, self.heads, self.k_dim)
+        q2 = F.normalize(q_proj[..., half:].float(), p=2, dim=-1)  # (bs, heads, half) fp32
+
+        keys_4d = self.keys.view(self.heads, 2, self.n_keys, half).float()
+        k1n = F.normalize(keys_4d[:, 0], p=2, dim=-1)
+        k2n = F.normalize(keys_4d[:, 1], p=2, dim=-1)
+
+        cos1 = torch.einsum("bhd,hkd->bhk", q1, k1n)  # (bs, heads, n_keys) fp32
+        cos2 = torch.einsum("bhd,hkd->bhk", q2, k2n)  # (bs, heads, n_keys) fp32
+        s1_full = cos1.to(dtype=self.keys.dtype)
+        s2_full = (self.pq_s2_ratio * cos2).to(dtype=self.keys.dtype)
+
+        if self.training and task_ids is not None and router_trainable and (
+            self.routing_intra_task_locality_weight > 0
+            or self.routing_inter_task_separation_weight > 0
+            or self.routing_global_balance_weight > 0
+        ):
+            inv_tau = self.pq_bochner_inv_tau
+            ln_n = math.log(max(self.n_keys, 2))
+            min_h1 = math.log(max(self.pq_s1_min_rows, 1.0)) / ln_n
+            max_h1 = math.log(max(self.pq_s1_max_rows, self.pq_s1_min_rows, 1.0)) / ln_n
+
+            tids = task_ids.view(-1).to(device=device, dtype=torch.long)
+            utids = torch.unique(tids).tolist()
+            nc = len(utids)
+            q1_cur = torch.stack([q1_b[tids == t][0] for t in utids], dim=0)  # (nc, heads, half)
+            p1_cur = F.softmax(inv_tau * torch.einsum("thd,hkd->thk", q1_cur, k1n), dim=-1)
+            h1 = -(p1_cur * p1_cur.clamp_min(1e-12).log()).sum(dim=-1) / ln_n
+            loss_loc1 = (F.relu(min_h1 - h1).pow(2) + F.relu(h1 - max_h1).pow(2)).mean()
+
+            if self._bochner_q1_count > 0 and self._bochner_q1_queue is not None:
+                q_ref_all = self._bochner_q1_queue[: self._bochner_q1_count]
+                l_ref_all = self._bochner_q1_labels[: self._bochner_q1_count]
+                rtids = torch.unique(l_ref_all).tolist()
+                q1_ref = torch.stack([q_ref_all[l_ref_all == t][0] for t in rtids], dim=0)
+                with torch.no_grad():
+                    p1_ref = F.softmax(inv_tau * torch.einsum("thd,hkd->thk", q1_ref, k1n), dim=-1)
+                cn1 = F.normalize(p1_cur, p=2, dim=-1)
+                rn1 = F.normalize(p1_ref, p=2, dim=-1)
+                sim1 = torch.einsum("ihk,jhk->ij", cn1, rn1) / self.heads
+                val1 = (
+                    torch.tensor(utids, device=device).view(nc, 1)
+                    != torch.tensor(rtids, device=device).view(1, len(rtids))
+                ).float()
+                u1 = F.relu(sim1 - self.pq_bochner_margin) * val1
+                loss_sep1 = ((u1.pow(2).sum(dim=1) + 1e-12).sqrt() - 1e-6).mean()
+                g1 = torch.cat([p1_cur, p1_ref], dim=0).mean(dim=0)
+            elif nc >= 2:
+                cn1 = F.normalize(p1_cur, p=2, dim=-1)
+                sim1 = torch.einsum("ihk,jhk->ij", cn1, cn1) / self.heads
+                val1 = 1.0 - torch.eye(nc, device=device)
+                u1 = F.relu(sim1 - self.pq_bochner_margin) * val1
+                loss_sep1 = ((u1.pow(2).sum(dim=1) + 1e-12).sqrt() - 1e-6).mean()
+                g1 = p1_cur.mean(dim=0)
+            else:
+                loss_sep1 = p1_cur.sum() * 0.0
+                g1 = p1_cur.mean(dim=0)
+
+            h_g1 = -(g1 * g1.clamp_min(1e-12).log()).sum(dim=-1) / ln_n
+            loss_gb1 = (1.0 - h_g1).mean()
+
+            # Half 2: valid token/state positions only
+            cos2_valid = cos2
+            if token_mask is not None and T > 1:
+                if mask_losses:
+                    keep2 = token_mask.reshape(bs).to(device=device, dtype=torch.bool)
+                    if bool(keep2.any()):
+                        cos2_valid = cos2[keep2]
+                else:
+                    tv = max(int(token_mask.sum(dim=1).min().item()), 1)
+                    if tv < T:
+                        cos2_valid = cos2.view(B, T, self.heads, self.n_keys)[:, :tv].reshape(-1, self.heads, self.n_keys)
+
+            p2 = F.softmax(inv_tau * cos2_valid, dim=-1)
+            h2_tok = -(p2 * p2.clamp_min(1e-12).log()).sum(dim=-1) / ln_n
+            max_h2_tok = math.log(max(self.knn // 2, 4)) / ln_n
+            loss_sharp2 = F.relu(h2_tok - max_h2_tok).pow(2).mean()
+            g2 = p2.mean(dim=0)
+            h_g2 = -(g2 * g2.clamp_min(1e-12).log()).sum(dim=-1) / ln_n
+            loss_gb2 = (1.0 - h_g2).mean()
+
+            loss_hdiv = p2.sum() * 0.0
+            if isinstance(self.query_proj.proj, nn.Linear):
+                w_all = self.query_proj.proj.weight.float().view(self.heads, self.k_dim, -1)
+                w2_h = F.normalize(w_all[:, half:, :].reshape(self.heads, -1), p=2, dim=-1)
+                loss_hdiv = (torch.mm(w2_h, w2_h.t()) - torch.eye(self.heads, device=device)).pow(2).mean()
+
+            self.last_routing_inter_task_similarity_loss = loss_sep1
+            self.last_routing_intra_task_locality_loss = loss_loc1 + 0.5 * loss_sharp2 + 0.25 * loss_hdiv
+            self.last_routing_global_balance_loss = loss_gb1 + loss_gb2
+            self.last_routing_intra_task_entropy = float(h1.mean().item())
+            self.last_routing_intra_task_support = float(torch.exp(h1 * ln_n).mean().item())
+            self.last_routing_global_entropy = float((0.5 * (h_g1 + h_g2)).mean().item())
+            self.last_routing_compactness_loss = self.last_routing_intra_task_locality_loss
+            self.last_routing_separation_loss = self.last_routing_inter_task_similarity_loss
+            self.last_routing_task_entropy = self.last_routing_intra_task_entropy
+
+            if self.routing_query_queue > 0 and not _is_checkpoint_recompute():
+                self._pending_bochner_q1.append((q1_b.detach(), tids.detach()))
+
+        return s1_full, s2_full
 
     def _get_indices_from_subkey_scores(self, s1_full: torch.Tensor, s2_full: torch.Tensor):
         bs = s1_full.shape[0]
@@ -1952,6 +2194,8 @@ class MLPPlusMemory(nn.Module):
         routing view (frozen router_x when dual-path is on, else the live hidden).
         Rows without a usable instruction pool — and any stale/mismatched anchor —
         fall back to pure per-token features."""
+        if getattr(self.mem, "pq_bochner_rff", False):
+            return base
         a = self._ctx_anchor
         if a is None or self.anchor_proj is None or self.expert_anchor_w <= 0.0:
             return base
