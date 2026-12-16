@@ -247,6 +247,17 @@ class SequentialOnlineConfig(TrainPipelineConfig):
     slot_max_norm: float = 0.0
     slot_max_norm_scale: float = 1.2
 
+    # Within-task Core50 write-and-retract consolidation:
+    # - Steps 1..broad_steps: standard training while accumulating per-slot read counts for the current task.
+    #   At step broad_steps, freeze the task's writable core set C_k = {u_cur >= thr} \ {u_prior >= hard_u}
+    #   (union across shared-table sites) and clear Adam moments on all non-core rows (~C_k).
+    # - Steps broad_steps+1 .. broad_steps+retract_steps: restrict value gradients to C_k while smoothly
+    #   cosine-retracting all moved non-core rows back to start-of-task W_start (alpha: 1 -> 0).
+    # - Remaining steps .. online_steps_per_task: pure-core polish on C_k with non-core pinned at W_start.
+    core_consolidation_enable: bool = False
+    core_consolidation_broad_steps: int = 2000
+    core_consolidation_retract_steps: int = 1500
+
     # ---- Optional visualization logging (WandB) ----
     # When enabled, build an interactive Plotly HTML visualization of:
     # - global memory usage (from pretraining memory_usage.json, if available)
@@ -300,6 +311,28 @@ class SequentialOnlineConfig(TrainPipelineConfig):
                 )
             if not self.protect_prior_slots:
                 raise ValueError("slot_max_norm_mode='task1_core_p90' requires protect_prior_slots=True")
+        if self.core_consolidation_enable:
+            if not self.protect_prior_slots:
+                raise ValueError("core_consolidation_enable=True requires protect_prior_slots=True")
+            if not (self.tfidf_enable or self.tf_only):
+                raise ValueError("core_consolidation_enable=True requires tfidf_enable=True or tf_only=True")
+            if self.core_consolidation_broad_steps < 1:
+                raise ValueError(
+                    f"core_consolidation_broad_steps must be >= 1, got {self.core_consolidation_broad_steps}"
+                )
+            if self.core_consolidation_retract_steps < 1:
+                raise ValueError(
+                    f"core_consolidation_retract_steps must be >= 1, got {self.core_consolidation_retract_steps}"
+                )
+            if (
+                self.core_consolidation_broad_steps + self.core_consolidation_retract_steps
+                > self.online_steps_per_task
+            ):
+                raise ValueError(
+                    f"core_consolidation_broad_steps ({self.core_consolidation_broad_steps}) + "
+                    f"core_consolidation_retract_steps ({self.core_consolidation_retract_steps}) "
+                    f"exceeds online_steps_per_task ({self.online_steps_per_task})"
+                )
 
 
 def _render_cumulative_eval_bar_chart(
@@ -1064,26 +1097,42 @@ def _core50_boundary_count(counts: torch.Tensor) -> float:
     return float(sorted_counts[k].item())
 
 
-def _finalize_protect_usefulness(unwrapped_policy: PreTrainedPolicy, u_norm: str = "peak"):
+def _finalize_protect_usefulness(
+    unwrapped_policy: PreTrainedPolicy,
+    u_norm: str = "peak",
+    pinned_core_by_module: dict[str, torch.Tensor] | None = None,
+    hard_u: float = 1.0,
+):
     """Fold the just-finished task's read profile into the cumulative usefulness store.
 
     u(s) <- max(u(s), normalize(read_count)); then reset the current-task counts.
     normalize is counts/max (u_norm="peak", legacy) or min(1, counts/core50-boundary-count)
     (u_norm="corefrac"; see SequentialOnlineConfig.protect_u_norm).
+    When `pinned_core_by_module` is supplied (core consolidation), the locked core membership
+    (u >= hard_u) is aligned identically to the consolidated core set fixed at `broad_steps`,
+    so every consolidated slot is hard-locked and no retracted W_start slot is falsely locked.
     Call once at each task boundary, AFTER the task's training loop, so that while task W trains
     the store reflects only tasks strictly before W (W never protects against itself).
     """
+    thr = float(hard_u) if hard_u > 0 else 1.0
+    below_thr = float(np.nextafter(np.float32(thr), np.float32(0.0)))
     for _, mem, _, json_key in _iter_memory_modules(unwrapped_policy):
         cur = _protect_cur_counts_by_module.get(json_key)
         if cur is None:
             continue
         mx = float(cur.max().item()) if cur.numel() else 0.0
-        if mx > 0:
-            if u_norm == "corefrac":
-                ref = _core50_boundary_count(cur)
-                rnorm = (cur / ref).clamp_(max=1.0) if ref > 0 else cur / mx
+        if mx > 0 or (pinned_core_by_module is not None and json_key in pinned_core_by_module):
+            if mx > 0:
+                if u_norm == "corefrac":
+                    ref = _core50_boundary_count(cur)
+                    rnorm = (cur / ref).clamp_(max=1.0) if ref > 0 else cur / mx
+                else:
+                    rnorm = cur / mx
             else:
-                rnorm = cur / mx
+                rnorm = torch.zeros_like(cur)
+            if pinned_core_by_module is not None and json_key in pinned_core_by_module:
+                pin = pinned_core_by_module[json_key].to(device=rnorm.device, dtype=torch.bool)
+                rnorm = torch.where(pin, torch.ones_like(rnorm), rnorm.clamp(max=below_thr))
             u = _protect_usefulness_by_module.get(json_key)
             if u is None or u.numel() != cur.numel():
                 u = torch.zeros_like(cur)
@@ -1979,6 +2028,194 @@ def _log_slot_norm_summary(
         logging.info(f"[slot_norms after {task_label}] mean/p95/max: " + " | ".join(parts))
 
 
+def _snapshot_consolidation_w_start(
+    unwrapped_policy: PreTrainedPolicy,
+) -> dict[str, torch.Tensor]:
+    """Snapshot each unique memory value tensor on CPU at the start of a sequential task."""
+    return {
+        cap_key: p.detach().cpu().clone()
+        for cap_key, p, _ in _iter_unique_value_params(unwrapped_policy)
+    }
+
+
+def _build_core_consolidation_plan(
+    unwrapped_policy: PreTrainedPolicy,
+    optimizer: Optimizer,
+    w_start_cpu: dict[str, torch.Tensor],
+    protect_usefulness_by_module: dict[str, torch.Tensor] | None,
+    u_norm: str,
+    protect_hard_u: float,
+    task_label: str = "",
+) -> tuple[
+    list[tuple[str, torch.nn.Parameter, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]],
+    dict[torch.nn.Parameter, torch.Tensor],
+    dict[str, torch.Tensor],
+    dict[str, torch.Tensor],
+]:
+    """Freeze the current task's writable core set C_k at `broad_steps` and prepare retraction buffers.
+
+    Returns:
+      - consol_plan: list of (cap_key, param, writable_core_mask_cpu, moved_nc_idx_gpu, w_start_moved_cpu, delta_moved_f32_cpu)
+      - consol_core_mask_by_param: {param: writable_core_mask_gpu}
+      - consol_core_by_module: {json_key: raw_core_mask_cpu} (for 1-to-1 boundary lock alignment)
+      - consol_writable_by_module: {json_key: writable_core_mask_cpu} (for update-index telemetry)
+    """
+    core_thr = float(protect_hard_u) if protect_hard_u > 0 else 1.0
+    consol_core_by_module: dict[str, torch.Tensor] = {}
+    for _, mem, _, json_key in _iter_memory_modules(unwrapped_policy):
+        num_slots = int(mem.size)
+        cur = _protect_cur_counts_by_module.get(json_key)
+        if cur is None or cur.numel() != num_slots or float(cur.max().item()) <= 0.0:
+            consol_core_by_module[json_key] = torch.zeros(num_slots, dtype=torch.bool)
+            continue
+        mx = float(cur.max().item())
+        if u_norm == "corefrac":
+            ref = _core50_boundary_count(cur)
+            u_cur = (cur / ref).clamp(max=1.0) if ref > 0 else (cur / mx)
+        else:
+            u_cur = cur / mx
+        consol_core_by_module[json_key] = (u_cur >= core_thr).detach().cpu()
+
+    opt = getattr(optimizer, "optimizer", optimizer)
+    consol_plan: list[tuple[str, torch.nn.Parameter, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] = []
+    consol_core_mask_by_param: dict[torch.nn.Parameter, torch.Tensor] = {}
+    consol_writable_by_module: dict[str, torch.Tensor] = {}
+    summary_parts: list[str] = []
+
+    with torch.no_grad():
+        for cap_key, p, json_keys in _iter_unique_value_params(unwrapped_policy):
+            num_slots = int(p.shape[0])
+            in_cur_core = torch.zeros(num_slots, dtype=torch.bool)
+            prior_locked = torch.zeros(num_slots, dtype=torch.bool)
+            for jk in json_keys:
+                cm = consol_core_by_module.get(jk)
+                if cm is not None and cm.numel() == num_slots:
+                    in_cur_core |= cm
+                if protect_usefulness_by_module is not None and protect_hard_u > 0:
+                    up = protect_usefulness_by_module.get(jk)
+                    if up is not None and up.numel() == num_slots:
+                        prior_locked |= (up.detach().cpu().float() >= protect_hard_u)
+
+            writable_core_mask = in_cur_core & (~prior_locked)
+            if not bool(writable_core_mask.any()) and bool((~prior_locked).any()):
+                # Degenerate fallback (e.g. tiny mock run where all read slots were prior-locked):
+                # pick the single hottest unvetoed slot so consolidation still has >= 1 writable row.
+                merged_counts = torch.zeros(num_slots, dtype=torch.float32)
+                for jk in json_keys:
+                    c_jk = _protect_cur_counts_by_module.get(jk)
+                    if c_jk is not None and c_jk.numel() == num_slots:
+                        merged_counts += c_jk.detach().cpu().float()
+                merged_counts[prior_locked] = -1.0
+                best_slot = int(torch.argmax(merged_counts).item())
+                writable_core_mask[best_slot] = True
+                for jk in json_keys:
+                    if jk in consol_core_by_module and consol_core_by_module[jk].numel() == num_slots:
+                        consol_core_by_module[jk][best_slot] = True
+
+            for jk in json_keys:
+                consol_writable_by_module[jk] = writable_core_mask
+
+            c_mask_gpu = writable_core_mask.to(device=p.device)
+            consol_core_mask_by_param[p] = c_mask_gpu
+
+            # Clear Adam momentum & second moment on all non-core rows so optimizer.step()
+            # cannot drift non-core rows via residual momentum during steps broad_steps+1..end.
+            if opt is not None:
+                st = opt.state.get(p)
+                if st:
+                    nc_gpu = ~c_mask_gpu
+                    for sk in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq"):
+                        buf = st.get(sk)
+                        if isinstance(buf, torch.Tensor) and buf.shape[0] == num_slots:
+                            buf[nc_gpu] = 0
+
+            w_s = w_start_cpu[cap_key]
+            w_cur = p.detach().cpu()
+            delta_f32 = w_cur.float() - w_s.float()
+            moved_nc_mask = (~writable_core_mask) & (
+                delta_f32.view(num_slots, -1).abs().max(dim=1).values > 0.0
+            )
+            moved_nc_idx = moved_nc_mask.nonzero(as_tuple=False).view(-1)
+            consol_plan.append(
+                (
+                    cap_key,
+                    p,
+                    writable_core_mask,
+                    moved_nc_idx.to(device=p.device),
+                    w_s[moved_nc_idx].clone(),
+                    delta_f32[moved_nc_idx].clone(),
+                )
+            )
+            if "::slot_up" in cap_key or "::values" in cap_key:
+                short = cap_key.split("layers.")[-1].split("::")[0] if "layers." in cap_key else cap_key
+                tower = "V" if ".vlm." in cap_key or "language_model" in cap_key else "E"
+                summary_parts.append(
+                    f"{tower}{short}(core={int(writable_core_mask.sum())},retract={int(moved_nc_idx.numel())})"
+                )
+
+    if summary_parts:
+        logging.info(f"[consol start {task_label}] " + " | ".join(summary_parts))
+    return consol_plan, consol_core_mask_by_param, consol_core_by_module, consol_writable_by_module
+
+
+def _apply_core_consolidation_retraction(
+    consol_plan: list[tuple[str, torch.nn.Parameter, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]],
+    step_in_retract: int,
+    retract_steps: int,
+) -> None:
+    """Cosine-anneal moved non-core rows back to W_start over `1..retract_steps`."""
+    if not consol_plan or step_in_retract < 1 or step_in_retract > retract_steps:
+        return
+    stride = 1 if retract_steps <= 100 else 5
+    if step_in_retract != 1 and step_in_retract != retract_steps and (step_in_retract % stride != 0):
+        return
+    alpha = (
+        0.0
+        if step_in_retract >= retract_steps
+        else 0.5 * (1.0 + math.cos(math.pi * float(step_in_retract) / float(retract_steps)))
+    )
+    with torch.no_grad():
+        for _cap_key, p, _c_mask, moved_nc_gpu, w_s_moved, delta_moved in consol_plan:
+            if moved_nc_gpu.numel() == 0:
+                continue
+            if alpha == 0.0:
+                p.data[moved_nc_gpu] = w_s_moved.to(device=p.device, dtype=p.dtype, non_blocking=True)
+            else:
+                blended = w_s_moved.float() + float(alpha) * delta_moved
+                p.data[moved_nc_gpu] = blended.to(device=p.device, dtype=p.dtype, non_blocking=True)
+
+
+def _verify_and_pin_consolidation_boundary(
+    consol_plan: list[tuple[str, torch.nn.Parameter, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]],
+    w_start_cpu: dict[str, torch.Tensor],
+    task_label: str = "",
+) -> float:
+    """Verify non-core rows match W_start at task boundary and pin exact W_start values; returns max pre-pin drift."""
+    max_nc_drift = 0.0
+    parts: list[str] = []
+    with torch.no_grad():
+        for cap_key, p, writable_core_mask, _moved_nc_gpu, _ws_m, _d_m in consol_plan:
+            nc_mask = ~writable_core_mask
+            w_s = w_start_cpu[cap_key]
+            cur_cpu = p.detach().cpu()
+            if bool(nc_mask.any()):
+                drift = float((cur_cpu.float()[nc_mask] - w_s.float()[nc_mask]).abs().max().item())
+                if drift > max_nc_drift:
+                    max_nc_drift = drift
+                if drift > 0.0:
+                    nc_gpu = nc_mask.to(device=p.device)
+                    p.data[nc_gpu] = w_s[nc_mask].to(device=p.device, dtype=p.dtype)
+            if "::slot_up" in cap_key or "::values" in cap_key:
+                short = cap_key.split("layers.")[-1].split("::")[0] if "layers." in cap_key else cap_key
+                tower = "V" if ".vlm." in cap_key or "language_model" in cap_key else "E"
+                c_norms = cur_cpu.float()[writable_core_mask].view(-1, cur_cpu[writable_core_mask].numel() // max(int(writable_core_mask.sum()), 1)).norm(dim=1) if bool(writable_core_mask.any()) else torch.zeros(1)
+                parts.append(f"{tower}{short}(core_n={int(writable_core_mask.sum())},mean_norm={c_norms.mean().item():.2f})")
+    logging.info(
+        f"[consol boundary {task_label}] noncore_max_drift={max_nc_drift:.2e} | " + " | ".join(parts)
+    )
+    return max_nc_drift
+
+
 def _update_policy_with_tfidf(
     train_metrics: MetricsTracker,
     policy: PreTrainedPolicy,
@@ -2002,6 +2239,9 @@ def _update_policy_with_tfidf(
     top_p: float = 0.0,
     top_p_cap: int = 16384,
     slot_cap_plan: list[tuple[torch.nn.Parameter, float, torch.Tensor | None]] | None = None,
+    consol_core_mask_by_param: dict[torch.nn.Parameter, torch.Tensor] | None = None,
+    consol_writable_by_module: dict[str, torch.Tensor] | None = None,
+    consol_retract_cb: Any = None,
 ):
     """
     Variant of update_policy that masks gradients for memory value tables to only top-t TF-IDF slots.
@@ -2102,11 +2342,28 @@ def _update_policy_with_tfidf(
                 ev_mask.record()
             if allowed:
                 t1 = time.perf_counter()
+                if consol_core_mask_by_param is not None:
+                    for p_a in list(allowed.keys()):
+                        cm_gpu = consol_core_mask_by_param.get(p_a)
+                        if cm_gpu is not None:
+                            r_a = allowed[p_a].to(device=cm_gpu.device)
+                            allowed[p_a] = r_a[cm_gpu[r_a]]
                 _apply_gradient_mask_to_memory_values(allowed)
                 protect_snap = _snapshot_protected_rows(allowed, protect_scale)
                 mask_apply_s = time.perf_counter() - t1
                 if use_cuda_events:
                     ev_apply.record()
+        if consol_core_mask_by_param is not None:
+            for p_c, cm_gpu in consol_core_mask_by_param.items():
+                if p_c.grad is not None:
+                    p_c.grad[~cm_gpu] = 0
+            if consol_writable_by_module is not None:
+                for _, _mm, _, _jk in _iter_memory_modules(unwrapped):
+                    lu = getattr(_mm, "last_update_indices", None)
+                    cw = consol_writable_by_module.get(_jk)
+                    if lu is not None and cw is not None:
+                        lu_cpu = lu.detach().cpu().to(torch.long)
+                        _mm.last_update_indices = lu_cpu[cw[lu_cpu]]
 
         if grad_clip_norm > 0:
             grad_norm = accelerator.clip_grad_norm_(policy.parameters(), grad_clip_norm)
@@ -2125,6 +2382,8 @@ def _update_policy_with_tfidf(
             _blend_protected_rows(protect_snap, optimizer)
         if slot_cap_plan:
             _apply_slot_max_norm_projection(slot_cap_plan)
+        if consol_retract_cb is not None:
+            consol_retract_cb()
         optimizer.zero_grad()
         if use_cuda_events:
             ev_opt.record()
@@ -2689,6 +2948,17 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
             cfg.protect_hard_u,
         )
 
+        # Within-task Core50 consolidation state (reset fresh at the start of every task)
+        consol_w_start_cpu: dict[str, torch.Tensor] | None = None
+        consol_plan: list | None = None
+        consol_core_mask_by_param: dict[torch.nn.Parameter, torch.Tensor] | None = None
+        consol_core_by_module: dict[str, torch.Tensor] | None = None
+        consol_writable_by_module: dict[str, torch.Tensor] | None = None
+        if cfg.core_consolidation_enable:
+            consol_w_start_cpu = _snapshot_consolidation_w_start(
+                accelerator.unwrap_model(policy, keep_fp32_wrapper=True)
+            )
+
         # One-task training loop
         policy.train()
         grad_accum_steps = getattr(cfg, "gradient_accumulation_steps", 1)
@@ -2719,8 +2989,22 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                     if weights is not None:
                         _seq_accum_weights[json_key].append(weights.clone())
 
-        for _ in range(cfg.online_steps_per_task):
+        for _task_step_idx in range(cfg.online_steps_per_task):
+            task_step = _task_step_idx + 1
             output_dict = None
+            consol_retract_cb = None
+            if (
+                cfg.core_consolidation_enable
+                and consol_plan is not None
+                and task_step > cfg.core_consolidation_broad_steps
+            ):
+                _retract_step = task_step - cfg.core_consolidation_broad_steps
+                if _retract_step <= cfg.core_consolidation_retract_steps:
+                    consol_retract_cb = (
+                        lambda rs=_retract_step: _apply_core_consolidation_retraction(
+                            consol_plan, rs, cfg.core_consolidation_retract_steps
+                        )
+                    )
 
             for _micro in range(grad_accum_steps):
                 with accelerator.accumulate(policy):
@@ -2780,6 +3064,9 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                             top_p=cfg.tfidf_top_p,
                             top_p_cap=cfg.tfidf_top_p_cap,
                             slot_cap_plan=slot_cap_plan,
+                            consol_core_mask_by_param=consol_core_mask_by_param,
+                            consol_writable_by_module=consol_writable_by_module,
+                            consol_retract_cb=consol_retract_cb,
                         )
                     else:
                         train_tracker, output_dict = update_policy(
@@ -2795,6 +3082,8 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                         )
                         if accelerator.sync_gradients and slot_cap_plan:
                             _apply_slot_max_norm_projection(slot_cap_plan)
+                        if accelerator.sync_gradients and consol_retract_cb is not None:
+                            consol_retract_cb()
 
                 # After each micro-batch forward: snapshot indices for TF-IDF accumulation
                 # and accumulate task usage stats (main only, for JSON logging).
@@ -2825,6 +3114,27 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
             global_step += 1
             train_tracker.step()
 
+            if (
+                cfg.core_consolidation_enable
+                and consol_plan is None
+                and consol_w_start_cpu is not None
+                and task_step == cfg.core_consolidation_broad_steps
+            ):
+                (
+                    consol_plan,
+                    consol_core_mask_by_param,
+                    consol_core_by_module,
+                    consol_writable_by_module,
+                ) = _build_core_consolidation_plan(
+                    accelerator.unwrap_model(policy, keep_fp32_wrapper=True),
+                    optimizer,
+                    consol_w_start_cpu,
+                    _protect_usefulness_by_module if cfg.protect_prior_slots else None,
+                    u_norm=cfg.protect_u_norm,
+                    protect_hard_u=cfg.protect_hard_u,
+                    task_label=f"task {task_pos + 1} (ds={dataset_task_id}) @ step {task_step}",
+                )
+
             is_log_step = cfg.log_freq > 0 and global_step % cfg.log_freq == 0 and is_main
             if is_log_step:
                 logging.info(train_tracker)
@@ -2834,6 +3144,13 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                         wandb_log_dict.update(_sanitize_wandb_dict(output_dict))
                     wandb_logger.log_dict(wandb_log_dict, global_step)
                 train_tracker.reset_averages()
+
+        if cfg.core_consolidation_enable and consol_plan is not None and consol_w_start_cpu is not None:
+            _verify_and_pin_consolidation_boundary(
+                consol_plan,
+                consol_w_start_cpu,
+                task_label=f"task {task_pos + 1} (ds={dataset_task_id})",
+            )
 
         # After finishing this task, update IDF vectors from accumulated DF stats
         if cfg.tfidf_enable and not cfg.tf_only and cfg.use_online_idf_stats:
@@ -2853,6 +3170,8 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                 _finalize_protect_usefulness(
                     accelerator.unwrap_model(policy, keep_fp32_wrapper=True),
                     u_norm=cfg.protect_u_norm,
+                    pinned_core_by_module=consol_core_by_module if cfg.core_consolidation_enable else None,
+                    hard_u=cfg.protect_hard_u,
                 )
                 # E61: shared tables — one member's protection must bind every member.
                 _sync_shared_protection_stores(
@@ -2880,6 +3199,12 @@ def sequential_train(cfg: SequentialOnlineConfig, accelerator: Accelerator | Non
                 slot_max_norm_caps,
                 task_label=f"task {task_pos + 1} (ds={dataset_task_id})",
             )
+
+        consol_w_start_cpu = None
+        consol_plan = None
+        consol_core_mask_by_param = None
+        consol_core_by_module = None
+        consol_writable_by_module = None
 
         # Save checkpoint after finishing this task
         if cfg.save_checkpoint and cfg.save_after_each_task and is_main:

@@ -1164,5 +1164,40 @@ All three components of `wu_mix_s0_bochner_pq` are load-bearing; dropping any on
 1. **Tower-proportional write budgeting (`exp = 1,536, vlm = 768`)** removes VLM write-mask saturation at high task counts and halves single-task victim drift (`+2.93% → +1.26%`) without the `+13.2%` writer-fit tax and `3.6×` fresh-slot norm concentration of direct `(1 − u)²` step damping (consistent with pi05 `E65 add-20` and Entry 6).
 2. **Pretraining retention / read-time selective-engagement branch parked (16 Dec 26):** both the `lerobot_sequential_train.py` normalizer-overwrite cause (`−26.8` pts) and the scale-invariant per-task `max_k E[u_k]` read-time switch (`39.5% → 81.2%` vs `stage1 = 81.8%`) are verified and recorded here, and parked for now so sequential training settings stay apples-to-apples while we focus on scaling task count.
 
+### 3. Within-task Core50 write-and-retract consolidation probe on two-step task `e2`
+
+During standard 5,000-step adaptation (`010000 → 015000`), `e2` (`env 2`, `ds 116`, two-step `libero_ext`) modifies `13,719–28,298` slots per table (`35–43%` of the bank), while only `774–1,354` writable `core50` slots (`1.2–2.1%` of the bank) get hard-locked at the boundary—leaving ~95% of `e2`'s written slots unlocked. Testing a 1,000-step consolidation phase (`bs = 8 × 4 = 32`, `lr: 1.5e-3 → 2e-4`) that smoothly cosine-retracts all non-core rows from `015000` back to `W_start = 010000` over steps `1..500` (`α: 1 → 0`) and polishes `e2`'s writable `core50` `C_{e2}` alone over steps `501..1000` (`0.00e+00` non-core residual; core bilinear norm `‖down‖·‖up‖` scaling up `1.27×–1.48×`), evaluated over 50 paired episodes (`25` × seeds `1000, 2000`):
+
+| Condition (`env 2`, 50 paired episodes) | Seed 1000 / 2000 | Total | vs `after_200k` (`14.0%`, McNemar p) | vs `before_015k` (`82.0%`, McNemar p) |
+|---|---|---|---|---|
+| `before_015k` (standard broad fit) | 23/25 / 18/25 | **41/50 (82.0%)** | +37/−3 (`< 1e-4`) | -- |
+| `after_200k` (standard `seq40` after 37 later tasks) | 4/25 / 3/25 | **7/50 (14.0%)** | -- | +3/−37 (`< 1e-4`) |
+| `posthoc_retract_no_consol` (`015k` core + `010k` non-core, no consol) | 0/25 / 0/25 | **0/50 (0.0%)** | +0/−7 (`0.016`) | +0/−41 (`< 1e-4`) |
+| `consol_core50_acq` (consolidated `core50` + `010k` non-core) | 18/25 / 20/25 | **38/50 (76.0%)** | **+32/−1 (`< 1e-4`)** | **+6/−9 (`0.61`, NS)** |
+| `consol_core50_ret_37task_raw` (`e2` consol + full 37-task `seq40` drift) | 6/25 / 11/25 | **17/50 (34.0%)** | **+14/−4 (`0.031`)** | +3/−27 (`< 1e-4`) |
+| `consol_core50_ret_seq_w01` (sequence-wide `w ∈ {0, 1}` core consolidation) | 13/25 / 18/25 | **31/50 (62.0%)** | **+26/−2 (`1.6e-6`)** | +7/−17 (`0.064`) |
+
+- Without consolidation, `e2`'s locked `core50` alone scores `0.0%` (`0/50`); write-and-retract consolidation packs the two-step task into `core50` at `76.0%` (`p = 0.61` vs `82.0%`) with zero non-core write, doubles survival even under unmitigated 37-task `seq40` drift (`14.0% → 34.0%`), and lifts 40-task retention 4.4× to **`62.0%`** (`+48.0` pts, `p = 1.6e-6`) under sequence-wide `w ∈ {0, 1}` single-owner writes even before `bochner_pq` routing.
+
+## Entry 12 - 16 Dec 26 (40-task factorial scaling: Bochner Product-Key routing vs within-task Core50 consolidation)
+
+**Why.** Run the two mechanisms from Entries 10 and 11 as separate single-change 40-task branches (`coverage_split_s0.json` tasks 1–40) against `cell_s2_mix_s0_seq40` (Entry 9: `84.7%` diagonal, `72.8%` prior mean at K = 20, `57.9%` prior mean at K = 40) to measure their individual contributions cleanly—Factor 1 targeting the `56.5%` same-scene/arena collision loss and Factor 2 targeting the `43.5%` cumulative multi-write background drift—before combining them.
+
+**Arm 1 — Factorized Bochner Product-Key routing alone (`cell_s2_bochner_pq_seq40`, `configs/cell_s2_bochner_pq_seq40.sh`):**
+- Starting checkpoint: `wu_mix_s0_bochner_pq/aphase/checkpoints/010000` (Entry 10 addendum).
+- All sequential adaptation settings identical to `cell_s2_mix_s0_seq40`: first 40 tasks of `coverage_split_s0.json`, 5,000 steps/task (`bs = 16 × 2 = 32`, linear value LR `2e-3 → 2e-4`), `--protect_hard_u=1.0`, `--tfidf_top_t=3072`, no core consolidation, in-run loss matrix, 20 in-run rollouts of each just-trained task, and the full 40×40 4-seed retention triangle (`triseed`, 25 episodes × seeds `1000, 2000, 3000, 4000`).
+
+**Arm 2 — Within-task Core50 write-and-retract consolidation alone (`cell_s2_mix_s0_consol_seq40`, `configs/cell_s2_mix_s0_consol_seq40.sh`):**
+- Starting checkpoint: `cell_s2_mix_s0/aphase/checkpoints/010000` (exact same frozen router and A-phase weights as `cell_s2_mix_s0_seq20` and `cell_s2_mix_s0_seq40`).
+- Identical to `cell_s2_mix_s0_seq40` except enabling within-task write-and-retract consolidation (`--core_consolidation_enable=true --core_consolidation_broad_steps=2000 --core_consolidation_retract_steps=1500`):
+  - **Steps `1–2,000` (broad fit + footprint measurement):** standard TF-IDF (`top_t = 3,072`) + hard-veto (`u_prior ≥ 1.0`) training while accumulating the current task's per-slot read counts; at step `2,000`, freeze the task's writable `core50` set `C_k = {u_k ≥ 1} \ {u_prior ≥ 1}` (union across shared-table sites) and clear Adam moments on all non-core rows (`~C_k`).
+  - **Steps `2,001–3,500` (`1,500` steps, smooth retraction):** update only `C_k` while cosine-annealing all moved non-core rows back to start-of-task `W_start` (`α: 1 → 0`).
+  - **Steps `3,501–5,000` (`1,500` steps, pure-core polish):** update only `C_k` with all non-core rows pinned at `W_start` (`0.00` net non-core write at boundary; boundary lock `u = 1` aligned 1-to-1 with `C_k`, guaranteeing `w ∈ {0, 1}` single-owner writes and zero multi-task random-walk norm growth across all 40 tasks).
+
+**Pre-registered reads (against `cell_s2_mix_s0_seq20` and `cell_s2_mix_s0_seq40`):**
+1. **Diagonal acquisition across all 40 tasks** (`seq40` reference: `84.7%` overall, `91.1%` one-step, `79.5%` two-step), checking in particular whether Arm 2 maintains two-step acquisition across all 21 two-step tasks when restricted to `core50` at task boundaries.
+2. **Row-20 (`K = 20`) and Row-40 (`K = 40`) 4-seed prior-task retention** (`seq20` `72.8%`, `seq40` `57.9%`), decomposed into:
+   - the **91 same-scene + same-arena pairs** (`−599` pair-pts / `56.5%` of `seq40` forgetting, including `e16 ← e17`, `e6 ← e34`, `e30 ← e36`, `e12 ← e26`, and the `LIVING_ROOM_SCENE5/6` mug cluster — primary target of Arm 1), and
+   - the **689 non-same-arena background pairs** (`−462` pair-pts / `43.5%` of `seq40` forgetting, early-cohort decay on tasks 1–20, and table norm growth — primary target of Arm 2).
 
 
