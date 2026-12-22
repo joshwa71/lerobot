@@ -1200,4 +1200,111 @@ During standard 5,000-step adaptation (`010000 → 015000`), `e2` (`env 2`, `ds 
    - the **91 same-scene + same-arena pairs** (`−599` pair-pts / `56.5%` of `seq40` forgetting, including `e16 ← e17`, `e6 ← e34`, `e30 ← e36`, `e12 ← e26`, and the `LIVING_ROOM_SCENE5/6` mug cluster — primary target of Arm 1), and
    - the **689 non-same-arena background pairs** (`−462` pair-pts / `43.5%` of `seq40` forgetting, early-cohort decay on tasks 1–20, and table norm growth — primary target of Arm 2).
 
+### Entry 12 results (22 Dec 26)
+
+Both 40-task runs (`200,000` steps each) and both full 40×40 4-seed retention triangles (`40` rows × `4` paired seeds `1000..4000` × `25` episodes/cell = `82,000` rollouts per arm) completed cleanly (`outputs/analysis/seq40_bochner_pq/reports/`, `outputs/analysis/seq40_consol/reports/`).
+
+#### 1. Read 1 — Diagonal acquisition across all 40 tasks (4 paired seeds, 4,000 episodes/arm)
+
+| Slice | n | `seq40` (Entry 9 ref) | `bochner_pq_seq40` (Arm 1) | `consol_seq40` (Arm 2) | `bochner − seq40` (McNemar p) | `consol − seq40` (McNemar p) |
+|---|---|---|---|---|---|---|
+| All tasks (`1..40`) | 40 | **84.7%** (in-run 83.4%) | **81.6%** (in-run 79.6%) | **80.3%** (in-run 79.2%) | −3.1 (+332/−456, `1.1e-5`) | −4.4 (+340/−515, `2.4e-9`) |
+| Tasks `1..20` / `21..40` / `31..40` | 20 / 20 / 10 | 84.2 / 85.2 / 88.3% | 79.8 / 83.5 / **88.8%** | 79.7 / 81.0 / 85.7% | -- | -- |
+| One-step (raw BDDL) | 19 | 91.1% | 88.5% | 89.1% | −2.6 | −2.0 |
+| Two-step (raw BDDL, all 40) | 21 | **79.0%** | **75.4%** | **72.4%** | −3.6 (+228/−303, `0.0013`) | −6.7 (+218/−356, `9.2e-9`) |
+| `libero_90` / `libero_ext` (all 40) | 21 / 19 | 92.8% / 75.8% | 88.8% / 73.7% | 88.4% / 71.5% | -- | -- |
+| Just-trained MSE (`1..20` → `21..40`, slope/pos) | 40 | `0.0973 → 0.1008` (`+0.00022`) | `0.1167 → 0.1134` (`−0.00005`) | `0.1410 → 0.1460` (`+0.00075`) | -- | -- |
+| Locked share `u = 1` at `K = 40` (`VLM / Exp`) | 7 tables | 46.2% / 49.2% | **30.7% / 42.5%** | 46.2% / 49.2% | -- | -- |
+| Writable core share `ω_20` → `ω_40` (`ω_18`) | -- | `0.575 → 0.339` (`0.382`) | **`0.721 → 0.593`** (`0.702`) | `0.575 → 0.339` (`0.382`) | -- | -- |
+
+- **No acquisition saturation through `K = 40` in either arm:** the final decade (`31..40`) acquires at **`88.8%`** in `bochner_pq` and **`85.7%`** in `consol` (vs `88.3%` in `seq40`), with `bochner_pq` cutting VLM table lock at `K = 40` from `46.2%` to **`30.7%`** (`V13` `20.9%`) and keeping `ω_40 = 0.593` (`min_{1..40} ω_k = 0.555` vs `0.315` in `seq40`).
+- **Modest two-step diagonal tax from stricter localization:** restricting Half 1 to instruction rows (`bochner_pq`, mean core size `1.29%` vs `2.18%` in `seq40`) costs `−3.1` pts overall (`−3.6` on two-step), and retracting all non-core writes into `C_k` (`consol`, just-trained MSE `0.144` vs `0.099`) costs `−4.4` pts overall (`−6.7` on two-step, while one-step holds `89.1%` vs `91.1%`). Both arms outgain this initial gap within 18–20 tasks and beat `seq40` by **`+16.6` to `+19.5` points** across all 40 tasks at `K = 40` (`bochner_pq` vs `consol` diagonal difference is `+1.3` pts, `p = 0.10`, NS).
+
+#### 2. Read 2 — Retention trajectory across K = 1..40 and cohort stability
+
+| Row (`K`) | `seq40` prior (drop, seeds) | `bochner_pq` prior (drop, seeds) | `consol` prior (drop, seeds) | `bochner − seq40` (McNemar p) | `consol − seq40` (McNemar p) |
+|---|---|---|---|---|---|
+| 5 | 88.2% (−0.8, 85.0–91.0) | 83.2% (−2.0, 80.0–86.0) | 86.0% (+2.5, 80.0–91.0) | −5.0 | −2.2 |
+| 10 | 87.2% (−2.4, 85.3–88.9) | 83.2% (−2.1, 80.4–85.8) | 86.8% (−0.1, 83.1–90.7) | −4.0 (+81/−117, `0.013`) | −0.4 (+74/−78, `0.81`) |
+| 17 | 80.7% (−2.9, 78.2–81.8) | 77.4% (−1.8, 75.2–78.8) | 80.7% (+0.2, 77.5–83.8) | −3.3 (+148/−201, `0.0053`) | 0.0 (+168/−168, `1.00`) |
+| 18 (post-`e17`) | 75.6% (−8.6, 73.9–76.5) | **77.3%** (**−2.2**, 76.7–79.1) | 76.1% (−4.7, 75.8–76.5) | +1.6 (+239/−211, `0.20`) | +0.4 (+181/−174, `0.75`) |
+| **20** | **72.8%** (−10.8 / −13%, 70.3–75.8) | **76.2%** (**−3.1 / −4%**, 73.1–79.2) | **74.8%** (**−4.4 / −6%**, 72.4–77.1) | **+3.4** (+303/−239, **`0.0068`**) | **+2.1** (+266/−227, `0.087`) |
+| 25 | 69.3% (−13.4, 67.5–70.7) | 73.8% (−4.3, 71.7–75.3) | **75.3%** (**−2.5**, 73.5–76.7) | +4.5 (+404/−296, `5.1e-5`) | **+6.0** (+373/−228, **`3.6e-9`**) |
+| **30** | **62.9%** (−20.1 / −24%, 62.1–65.0) | **74.7%** (**−4.2 / −5%**, 73.0–76.0) | **75.4%** (**−2.8 / −4%**, 73.5–77.1) | **+11.7** (+606/−266, **`2.8e-31`**) | **+12.5** (+635/−272, **`3.6e-34`**) |
+| 35 | 60.5% (−24.1, 59.8–61.1) | 76.6% (−4.1, 76.1–77.4) | 75.6% (−4.4, 74.6–77.4) | +16.2 (+842/−293, `5.8e-62`) | +15.2 (+822/−306, `5.2e-55`) |
+| **40 (prior 1..39)** | **57.9%** (**−27.2 / −32%**, 54.5–60.2) | **77.8%** (**−4.0 / −5%**, 76.6–78.7) | **75.2%** (**−5.7 / −7%**, 74.1–76.0) | **+19.8** (+1,077/−303, **`7.9e-102`**) | **+17.2** (+1,007/−335, **`2.5e-78`**) |
+| **40 (all 1..40)** | **58.2%** | **77.7%** | **74.8%** | **+19.5** (+1,097/−317, **`9.8e-101`**) | **+16.6** (+1,023/−360, **`8.7e-74`**) |
+
+- **Each single-change lever independently cuts 40-task forgetting by 5–6.8×:** relative drop across the 39 earlier tasks falls from **`−32%` (`−27.2` pts)** in `seq40` to **`−5%` (`−4.0` pts)** in `bochner_pq` and **`−7%` (`−5.7` pts)** in `consol` (`bochner_pq − consol` at `K = 40`: `+2.6` pts on prior tasks, `+570/−468`, `p = 0.0017`). Every seed of both arms (`74.1–78.7%`) clears `seq40`'s best seed (`60.2%`) by `14–18` points.
+- **Second-half cohort stabilization (`R20 → R40` on tasks `1..20`):** whereas `seq40`'s first-half cohort (`tasks 1..20`) collapses from `74.0%` at `R20` to `41.9%` at `R40` (**`−32.1` pts** over the second 20 tasks: `1..10` `74.2 → 43.5%`, `11..20` `73.7 → 40.2%`), `bochner_pq` loses only **`−5.2` pts** (`76.8% → 71.6%`: `1..10` `77.4 → 73.2%`, `11..20` `76.3 → 70.0%`) and `consol` loses only **`−4.8` pts** (`75.5% → 70.8%`: `1..10` `81.8 → 74.5%`, `11..20` `69.3 → 67.0%`). On the second-half cohort (`21..39`), `R40 − diag` improves from `−11.3` pts (`seq40`, `86.1 → 74.8%`) to **`+0.3` pts** (`bochner_pq`, `83.9 → 84.3%`) and **`−2.3` pts** (`consol`, `82.1 → 79.8%`).
+
+**Breakdown by suite and task type on earlier tasks (`1..39` at `K = 40`, raw BDDL tags):**
+
+| Group | n | `seq40` (`diag → R40`, Δ, drift) | `bochner_pq` (`diag → R40`, Δ, drift) | `consol` (`diag → R40`, Δ, drift) | `bochner − seq40` R40 (`p`) | `consol − seq40` R40 (`p`) |
+|---|---|---|---|---|---|---|
+| All earlier | 39 | `85.1 → 57.9%` (−27.2, +120.4%) | `81.8 → 77.8%` (**−4.0**, +31.8%) | `80.9 → 75.2%` (**−5.7**, **+9.5%**) | +19.8 (`7.9e-102`) | +17.2 (`2.5e-78`) |
+| One-step | 19 | `91.1 → 71.0%` (−20.1, +134.5%) | `88.5 → 87.1%` (**−1.4**, +36.3%) | `89.1 → 84.4%` (−4.7, +10.5%) | +16.1 (`1.1e-39`) | +13.4 (`1.0e-29`) |
+| Two-step | 20 | `79.5 → 45.5%` (−34.0, +107.1%) | `75.5 → 69.0%` (**−6.5**, +27.7%) | `73.0 → 66.3%` (**−6.7**, **+8.6%**) | **+23.5** (`8.9e-64`) | **+20.8** (`3.3e-50`) |
+| `libero_90` | 21 | `92.8 → 59.0%` (−33.8, +181.0%) | `88.8 → 83.5%` (**−5.2**, +47.0%) | `88.4 → 79.2%` (−9.2, +14.3%) | **+24.5** (`2.4e-90`) | **+20.2** (`3.9e-62`) |
+| — `l90` one-step | 13 | `92.8 → 64.8%` (−27.9, +173.8%) | `89.4 → 88.2%` (**−1.2**, +44.6%) | `90.7 → 83.7%` (−7.0, +14.0%) | +23.4 (`4.4e-52`) | +18.8 (`6.4e-36`) |
+| — `l90` two-step | 8 | `92.8 → 49.5%` (−43.2, +192.6%) | `87.8 → 75.9%` (−11.9, +51.0%) | `84.6 → 71.9%` (−12.8, +14.7%) | +26.4 (`7.3e-40`) | +22.4 (`1.2e-27`) |
+| `libero_ext` | 18 | `76.2 → 56.7%` (−19.6, +49.8%) | `73.7 → 71.1%` (−2.6, +14.1%) | `72.1 → 70.4%` (**−1.7**, **+4.0%**) | +14.4 (`2.3e-24`) | +13.8 (`8.7e-23`) |
+| — `ext` one-step | 6 | `87.3 → 84.3%` (−3.0, +49.3%) | `86.5 → 84.5%` (−2.0, +18.1%) | `85.7 → 86.0%` (**+0.3**, **+3.0%**) | +0.2 (`1.00`) | +1.7 (`0.41`) |
+| — `ext` two-step | 12 | `70.7 → 42.8%` (−27.8, +50.1%) | `67.2 → 64.3%` (**−2.9**, +12.1%) | `65.3 → 62.7%` (**−2.7**, **+4.5%**) | **+21.5** (`9.2e-30`) | **+19.8** (`1.1e-25`) |
+
+#### 3. Factor 1 vs Factor 2 double dissociation across the 780 task pairs and checkpoint weight tables
+
+**One-row forgetting across all 780 `(earlier i, later j)` pairs (Entry 9 scene/arena buckets):**
+
+| Pair bucket | n | `seq40` Mean Δ (se) / Sum Δ | `bochner_pq` Mean Δ (se) / Sum Δ | `consol` Mean Δ (se) / Sum Δ |
+|---|---|---|---|---|
+| Exact same scene (`libero_90`) | 12 | −23.67 (10.34) / **−284** | **−1.42 (0.74) / −17** | −8.75 (6.06) / −105 |
+| Exact same scene (`libero_ext`) | 3 | −0.67 (1.67) / −2 | −5.00 (2.00) / −15 | +0.67 (3.76) / +2 |
+| Diff scene, same `l90` arena | 76 | −4.12 (1.24) / **−313** | **−0.91 (0.48) / −69** | **−0.76 (0.71) / −58** |
+| **Combined collision pairs (Factor 1)** | **91** | **−6.58 (1.82) / −599** | **−1.11 (0.42) / −101** | −1.77 (1.02) / −161 |
+| Diff `l90` arena | 122 | −1.24 (0.45) / −151 | +0.11 (0.35) / +13 | +0.83 (0.40) / +101 |
+| `l90` victim ← `ext` writer | 207 | +0.19 (0.31) / +39 | −0.18 (0.28) / −37 | −0.63 (0.26) / −131 |
+| `ext` victim ← `l90` writer | 192 | −0.74 (0.39) / −143 | +0.16 (0.43) / +30 | −0.44 (0.41) / −84 |
+| `ext` victim ← `ext` writer (diff scene) | 168 | −1.23 (0.51) / −207 | −0.37 (0.42) / −62 | +0.31 (0.44) / +52 |
+| **All non-same-arena pairs (Factor 2)** | **689** | **−0.67 (0.21) / −462** | **−0.08 (0.19) / −56** | **−0.09 (0.19) / −62** |
+| **All 780 pairs** | **780** | **−1.36 (0.29) / −1,061** | **−0.20 (0.18) / −157** | **−0.29 (0.21) / −223** |
+
+1. **Factor 1 (same-scene, same-arena, and word-order collisions) — solved by `bochner_pq`, only partially damped by `consol`:**
+   - In **`bochner_pq`**, exact `libero_90` same-scene forgetting drops **16.7×** (`−284 → −17` pair-pts; `wIoU = 0.0135` across all 40 tasks, `0.0068` VLM / `0.0190` expert; `0` slots read by `≥ 30` of 40 tasks on any site; pairwise bleed max `0.037` vs `0.129` in `seq40`, `r(bleed, one-row Δ) = −0.03` vs `−0.54`). Every major discrete collision from Entry 9 is eliminated at the colliding row:
+     - `e16 ← e17` (`LIVING_ROOM_SCENE4` mirror bowls, word permutation): `94 → 0` (**−94** in `seq40`) vs **`86 → 81` (−5 in `bochner_pq`, `3.7%` exposed read mass vs `26.8%`)** vs `85 → 13` (**−72** in `consol`).
+     - `e30 ← e36` (`STUDY_SCENE4` middle vs left book): `92 → 25` (−67) vs **`100 → 98` (−2)** vs `97 → 76` (**−21**).
+     - `e8 ← e31` (`LIVING_ROOM_SCENE6/5` red mug on plate vs right plate): `29 → 0` (−29) vs **`88 → 90` (+2)** vs `95 → 53` (**−42**).
+     - Moderate-IoU collisions are eliminated by **both** arms (in `bochner_pq` via disjoint Half-1 rows; in `consol` because restricting the writer to its `~1.5%` `C_k` misses the victim's `mid` band unless `wIoU ≳ 0.20`): `e6 ← e34` (`−67` → **`+1` / `−1`**), `e12 ← e26` (`−58` → **`−4` / `−1`**), `e19 ← e28` (`−43` → **`+4` / `−7`**), `e28 ← e31` (`−36` → **`−6` / `−5`**), `e8 ← e28` (`−31` → **`+1` / `+6`**), `e14 ← e26` (`−27` → **`+1` / `−1`**), `e8 ← e19` (`−25` → **`+6` / `+7`**), `e11 ← e37` (`−25` → **`+1` / `−3`**).
+   - Across all 780 pairs in `bochner_pq`, the single largest one-row drop is `−17` pts (`e18 ← e39`, `p = 0.030`), and `libero_90` tasks with a later exact same-scene writer (`n = 10`) retain **`80.6%`** at `K = 40` (vs `88.9%` diag, `−8.3`) against `71.4%` (`−18.0`) in `consol` and `35.6%` (`−58.4`) in `seq40`.
+
+2. **Factor 2 (cumulative multi-task background drift and table norm growth) — eliminated by `consol`, still active in `bochner_pq`:**
+   - **Checkpoint weight and displacement audit (`aphase/010000 → seq/010000 → seq/100000 → seq/200000`):**
+     - Locked-core displacement (`010000 → 200000`, 38 tasks later) is **`0.00e+00`** across all 7 tables in both arms (`0.00%` core leak).
+     - In **`consol`**, every unowned (`u < 1`) row across all 7 tables is **bitwise identical (`0.00e+00` max displacement) to `aphase/010000`** (`36.9–51.6%` of table rows modified at `200k`, every modified row written by **at most one task `w ∈ {0, 1}`**; unowned rows stay at `aphase` joint norm `0.88–0.94` VLM / `1.48–1.89` expert). True net boundary write exposure across earlier tasks `1..39` drops **2.5×** from `28.2%` (`seq40`) to **`11.4%`** (`core 0.0%, mid 7.0%, tail 4.5%`; pairwise net bleed mean `0.0057`, max `0.0314`), and mean MSE loss drift drops **12.7×** from `+120.4%` (`+6.65%/task`) to **`+9.5%`** (`+0.54%/task`, median `+4.7%`).
+     - Whole-table `200k` joint slot norms `‖[down, up]‖` and bilinear products `mean(‖down‖ · ‖up‖)` are cut **2.6–5.7×** in `consol` without radial sphere contraction, whereas `bochner_pq` (without consolidation) still modifies `75.5–99.99%` of table rows across 40 tasks and accumulates multi-write random-walk norms on unlocked `u < 1` rows:
+
+       | Table | `aphase` (`jn / prod`) | `seq40` `200k` (`jn / prod`, Entry 9) | `bochner_pq` `200k` (`jn [p95] / prod`, `% moved`) | `consol` `200k` (`jn [p95] / prod`, `% moved`, `unowned disp`) |
+       |---|---|---|---|---|
+       | `V5+7` | `0.95 / 0.19` | `17.22 [36.1] / 175.5` (94%) | `10.99 [28.1] / 83.1` (86.8%) | **`5.45 [23.2] / 33.0`** (**42.0%**, `0.00e+00`) |
+       | `V9+11` | `0.90 / 0.09` | `17.53 [38.0] / 190.7` (95%) | `12.24 [31.5] / 102.1` (89.8%) | **`6.32 [25.4] / 41.5`** (**51.6%**, `0.00e+00`) |
+       | `V13` | `0.88 / 0.03` | `8.46 [25.4] / 62.5` (92%) | `8.47 [28.3] / 65.4` (75.5%) | **`3.77 [20.3] / 22.8`** (**37.5%**, `0.00e+00`) |
+       | `E4+6` | `1.80 / 1.74` | `~9.8 [15.5] / ~58` (95%) | `7.53 [11.3] / 30.8` (99.7%) | **`3.98 [9.2] / 11.7`** (**41.6%**, `0.00e+00`) |
+       | `E8+10` | `1.99 / 2.10` | `11.67 [18.2] / 77.2` (96%) | `9.44 [13.6] / 47.1` (100.0%) | **`4.47 [9.3] / 13.6`** (**49.1%**, `0.00e+00`) |
+       | `E12` | `1.59 / 1.38` | `~9.2 [15.1] / ~48` (94%) | `8.94 [14.1] / 44.3` (99.3%) | **`3.47 [8.8] / 9.7`** (**36.9%**, `0.00e+00`) |
+       | `E14` | `1.59 / 1.39` | `8.62 [14.4] / 43.1` (93%) | `8.16 [13.5] / 38.4` (99.3%) | **`3.32 [8.4] / 8.8`** (**37.7%**, `0.00e+00`) |
+
+   - **Trajectories on early pure-drift victims (`diag → R18 → R20 → R30 → R40`):**
+     - `e0` (pos 1, 2-step `libero_ext`, 39 subsequent tasks): `seq40` `79 → 82 → 68 → 54 → 41%` (−38); `bochner_pq` `79 → 52 → 44 → 42 → 31%` (**−48**); **`consol` `75 → 79 → 81 → 74 → 82%` (+7)**.
+     - `e1` (pos 2, 1-step `libero_90`, 38 subsequent tasks): `seq40` `94 → 82 → 77 → 75 → 52%` (−42); `bochner_pq` `95 → 93 → 87 → 75 → 70%` (**−25**); **`consol` `91 → 93 → 91 → 88 → 86%` (−5)**.
+     - `e2` (pos 3, 2-step `libero_ext` Entry 11 probe task): `seq40` `85 → 60 → 66 → 36 → 15%` (−70); `bochner_pq` `69 → 72 → 76 → 73 → 82%` (+13); **`consol` `72 → 70 → 75 → 71 → 73%` (+1)**.
+     - `e5` (pos 6, `libero_90`): `seq40` `91 → 64%` (−27); `bochner_pq` `91 → 77%` (**−14**); **`consol` `92 → 92%` (0)**.
+     - `e13` (pos 14, 2-step `libero_90`): `seq40` `76 → 62 → 18 → 1%` (−75); `bochner_pq` `57 → 48 → 38 → 27%` (**−30**); **`consol` `58 → 55 → 56 → 46%` (−12)**.
+     - `e18` (pos 19, 1-step `libero_ext`): `seq40` `70 → 69 → 45 → 46%` (−24); `bochner_pq` `70 → 66 → 55 → 50%` (**−20**); **`consol` `67 → 66 → 64 → 66%` (−1)**.
+     - `e16` (pos 17, 2-step `libero_90` mirror bowls) displays **both mechanisms sequentially**: `bochner_pq` prevents the `e17` collision at `R18/R20` (`86 → 81 → 81%`, −5) but then loses `−37` points over rows `21..40` (`81 → 56 → 44%`) to unlocked `mid/tail` background drift, whereas `consol` suffers the unfactorized-router collision at `R18` (`85 → 13%`, −72) and then holds **`13% → 17% → 11% → 15%` (`+2` over the next 22 tasks)** with zero subsequent drift. Across all 26 earlier tasks without a later exact same-scene writer, `consol` retains **`77.3%` vs `78.4%` diagonal (`−1.0` pt / `−1%` rel across 40 tasks)**.
+
+**Reading.**
+1. **Clean mechanistic double dissociation at 40-task scale:** `cell_s2_bochner_pq_seq40` (`77.8%` prior mean at `K = 40`, `+19.8` pts over `seq40`, `−4.0` vs diagonal) and `cell_s2_mix_s0_consol_seq40` (`75.2%` prior mean at `K = 40`, `+17.2` pts over `seq40`, `−5.7` vs diagonal) each eliminate their targeted failure mode independently. Whereas `25 / 39` earlier tasks lose `≥ 15` points by `K = 40` in `seq40`, `bochner_pq` leaves **5** such tasks (`e0 −48`, `e1 −25`, `e13 −30`, `e16 −42` [`−5` at R20, `−37` post-R20], `e18 −20`)—all five driven by cumulative multi-write drift on unlocked `u < 1` rows and held to `+7, −5, −12, +2 (post-R18), −1` by `consol`—while `consol` leaves **4** such tasks (`e8 −41`, `e16 −70` [`−72` at R18], `e19 −16`, `e30 −18`)—all four driven by high-IoU (`0.21–0.59`) same-scene/arena collisions of the old router and held to `+3, −5 (at R18), −6, +3` by `bochner_pq`.
+2. **Orthogonality of the two levers:** per-task `max(R40_bochner, R40_consol)` across the 39 earlier tasks reaches **`81.8%`** (`+0.4` pts vs diagonal), and projecting `consol`'s boundary-only `C_k` writes onto `bochner_pq`'s routing profiles reduces `K = 40` union net write exposure to **`8.15%`** (vs `28.2%` `seq40`, `21.7%` `bochner_pq`, `11.4%` `consol`) and max pairwise net bleed **8.2×** (`0.129 → 0.0157`; `e16 ← e17` `0.129 → 0.0065`). The main observed cost to weigh when combining them is the modest two-step diagonal acquisition tax (`79.0%` `seq40` → `75.4%` `bochner_pq`, `72.4%` `consol`) from concentrating boundary capacity into `~1.3–2.2%` `core50` footprints.
+
+
 
