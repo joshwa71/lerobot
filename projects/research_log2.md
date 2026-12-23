@@ -1306,5 +1306,48 @@ Both 40-task runs (`200,000` steps each) and both full 40×40 4-seed retention t
 1. **Clean mechanistic double dissociation at 40-task scale:** `cell_s2_bochner_pq_seq40` (`77.8%` prior mean at `K = 40`, `+19.8` pts over `seq40`, `−4.0` vs diagonal) and `cell_s2_mix_s0_consol_seq40` (`75.2%` prior mean at `K = 40`, `+17.2` pts over `seq40`, `−5.7` vs diagonal) each eliminate their targeted failure mode independently. Whereas `25 / 39` earlier tasks lose `≥ 15` points by `K = 40` in `seq40`, `bochner_pq` leaves **5** such tasks (`e0 −48`, `e1 −25`, `e13 −30`, `e16 −42` [`−5` at R20, `−37` post-R20], `e18 −20`)—all five driven by cumulative multi-write drift on unlocked `u < 1` rows and held to `+7, −5, −12, +2 (post-R18), −1` by `consol`—while `consol` leaves **4** such tasks (`e8 −41`, `e16 −70` [`−72` at R18], `e19 −16`, `e30 −18`)—all four driven by high-IoU (`0.21–0.59`) same-scene/arena collisions of the old router and held to `+3, −5 (at R18), −6, +3` by `bochner_pq`.
 2. **Orthogonality of the two levers:** per-task `max(R40_bochner, R40_consol)` across the 39 earlier tasks reaches **`81.8%`** (`+0.4` pts vs diagonal), and projecting `consol`'s boundary-only `C_k` writes onto `bochner_pq`'s routing profiles reduces `K = 40` union net write exposure to **`8.15%`** (vs `28.2%` `seq40`, `21.7%` `bochner_pq`, `11.4%` `consol`) and max pairwise net bleed **8.2×** (`0.129 → 0.0157`; `e16 ← e17` `0.129 → 0.0065`). The main observed cost to weigh when combining them is the modest two-step diagonal acquisition tax (`79.0%` `seq40` → `75.4%` `bochner_pq`, `72.4%` `consol`) from concentrating boundary capacity into `~1.3–2.2%` `core50` footprints.
 
+## Entry 13 - 23 Dec 26 (Two-step core-width probe and 60-task combined scaling: Bochner Product-Key routing + within-task core consolidation at `u = 1.0` and `u = 0.70`)
+
+### 1. Pre-flight Probe 8 — Two-step capacity × core-width interaction on `bochner_pq` + `consol`
+
+**Why.** Both single-change 40-task levers paid a modest two-step diagonal acquisition tax (`79.0%` `seq40` → `75.4%` `bochner_pq`, `72.4%` `consol`) because `bochner_pq` concentrates each task's Half-1 query mass onto narrower row bands (`core50` `~350–740` slots on VLM and deep expert `E12/E14`, `~1,150` on `E4+6`) while `consol` restricts boundary writes strictly to `{u_k ≥ τ}`. Because `corefrac` normalizes `u_k = min(1, c / c_{50%})`, lowering `--protect_hard_u` from `1.00` to `τ < 1.00` widens both the consolidated write core and the subsequent hard lock to `{c ≥ τ · c_{50%}}`.
+
+**60-task `wu_mix_s0_bochner_pq` routing-audit table-lock scan (`memory_by_task` across all 60 sequential tasks):**
+
+| `--protect_hard_u` (`τ`) | Per-task read mass covered (VLM / Exp, mean) | Table locked at `K = 40` (VLM / Exp) | Table locked at `K = 60` (VLM / Exp) |
+|---|---|---|---|
+| `1.00` (default `core50`) | `56.2% / 50.0%` (`~53%`) | `32.1% / 43.2%` | `42.6% / 54.9%` |
+| `0.70` (wider core) | `~77% / ~65%` (`~71%`) | `~44% / ~58%` | `~57% / ~70%` |
+| `0.50` (wide core) | `~84% / ~75%` (`~80%`) | `~50% / ~68%` | `~63% / ~79%` |
+
+**Local RTX 4090 probe (`outputs/analysis/seq40_bochner_pq/probe8_consol_core_width_2step.json`):** starting from `wu_mix_s0_bochner_pq/aphase/checkpoints/010000` under realistic `K = 20` Bochner PQ prior lock (`u_prior ≥ τ` across the first 19 tasks), an abbreviated schedule (`850` broad steps at `bs = 8 × 4 = 32`, `lr: 2e-3 → 3e-4`, forked into `550` consolidation steps with `275` cosine-retract + `275` pure-core polish, `lr: 1.5e-3 → 2e-4`) was evaluated across the two sharpest two-step pinch tasks (`env 13`, `libero_90` close bottom drawer + open top drawer; `env 2`, `libero_ext` ramekin on storage box + popcorn on shelf; `25` episodes × seeds `1000, 2000` = `50` paired rollouts/task = `100` rollouts/arm; `0.00e+00` non-core drift verified across all consolidated arms):
+
+| Condition (`K = 20` Bochner PQ prior lock) | `env 13` writable core (`V / E4+6..8+10 / E12..14`) | `env 13` MSE / SR (`50` ep) | `env 2` writable core (`V / E4+6..8+10 / E12..14`) | `env 2` MSE / SR (`50` ep) | Pooled 2-step SR (`100` ep) |
+|---|---|---|---|---|---|
+| `no_consol_broad` (broad control, `~2.6k V / 6.8k E` written) | -- | `0.2930` / **16.0%** | -- | `0.1717` / **36.0%** | **26.0%** |
+| `consol_tau100` (`τ = 1.00`, `~53%` reads) | `316–592 / 642–740 / 198–228` | `0.3252` / **6.0%** | `515–870 / 533–700 / 598–627` | `0.1758` / **42.0%** | **24.0%** (`−2.0` vs broad) |
+| `consol_tau070` (`τ = 0.70`, `~71%` reads) | `484–744 / 802–916 / 249–323` | `0.3087` / **10.0%** | `678–1046 / 636–666 / 871–874` | `0.1768` / **46.0%** | **28.0%** (`+2.0` vs broad, `+4.0` vs `1.00`) |
+| `consol_tau050` (`τ = 0.50`, `~80%` reads) | `563–781 / 891–969 / 320–421` | `0.3086` / **18.0%** | `724–1099 / 518–707 / 1010–1049` | `0.1753` / **40.0%** | **29.0%** (`+3.0` vs broad, `+5.0` vs `1.00`) |
+
+- **Reading:** Combining `bochner_pq` + `consol` at `τ = 1.00` does not cause catastrophic capacity collapse (`24.0%` vs `26.0%` broad control; `42.0%` vs `36.0%` on `env 2`), but on `env 13` deep action-expert layers `E12/E14` pinch to `198–228` writable slots (`MSE 0.293 → 0.325`, `16% → 6%`). Widening to `τ = 0.70` expands pinched VLM and deep-expert cores by `+25–45%` (`249–323` on `env 13` `E12/E14`, `871–874` on `env 2` `E12/E14`), recovers MSE (`0.309`) and lifts pooled rollouts to `28.0%` (`46.0%` on `env 2`), while avoiding the `E4+6` prior-lock crowding that begins at `τ = 0.50` (`700 → 518` writable `E4+6` slots on `env 2`, `79%` expert lock by `K = 60`).
+
+### 2. Full 60-task combined cluster experiment (`coverage_split_s0.json` tasks `1–60`, `300,000` steps/arm)
+
+Because tasks `1–40` of `coverage_split_s0.json` are an exact prefix of all `60` sequential tasks, running all `60` tasks (`300,000` steps = `60 × 5,000` + full 60×60 4-seed `triseed` retention triangle, `25` episodes × seeds `1000, 2000, 3000, 4000` = `45,750` episodes/seed = `183,000` rollouts/arm) yields both the exact zero-confound Row-40 2×2 factorial comparison against Entries 9 & 12 and full 60-task continual scaling in a single pass.
+
+- **Arm 1 — Pure 2×2 combination at default `τ = 1.0` (`cell_s2_bochner_pq_consol_seq60`, `configs/cell_s2_bochner_pq_consol_seq60.sh`):**
+  - Starting checkpoint: `wu_mix_s0_bochner_pq/aphase/checkpoints/010000`.
+  - All 60 tasks of `coverage_split_s0.json`, 5,000 steps/task (`2,000` broad + `1,500` cosine-retract + `1,500` pure-core polish), `--protect_hard_u=1.0`, `--tfidf_top_t=3072`, `w ∈ {0, 1}` single-owner boundary writes. Zero hyperparameter changes relative to `cell_s2_bochner_pq_seq40` and `cell_s2_mix_s0_consol_seq40`.
+- **Arm 2 — Wider `~71%`-read core combination at `τ = 0.70` (`cell_s2_bochner_pq_consol_u070_seq60`, `configs/cell_s2_bochner_pq_consol_u070_seq60.sh`):**
+  - Identical to Arm 1 in every setting except `--protect_hard_u=0.70` (consolidates into and locks `{u_k ≥ 0.70}`, preserving `w ∈ {0, 1}` single-owner writes and zero unowned-slot drift while trading `~12–15` pts more table lock at `K = 40/60` for `~30%` larger per-task cores on narrow layers).
+
+**Pre-registered reads:**
+1. **Row-40 (`K = 40`) 2×2 factorial completion** against `cell_s2_mix_s0_seq40` (`57.9%` prior mean, `84.7%` diag), `cell_s2_mix_s0_consol_seq40` (`75.2%` prior, `80.3%` diag), and `cell_s2_bochner_pq_seq40` (`77.8%` prior, `81.6%` diag):
+   - Whether Arm 1 (`u = 1.0`) simultaneously holds same-scene/word-order pairs near `bochner_pq` (`e16 ← e17`, `e30 ← e36`, `e8 ← e31`) **and** eliminates the post-collision / early-cohort multi-task drift that still cost `bochner_pq` `e0 (−48)`, `e16` post-R20 `(−37)`, `e13 (−30)`, `e1 (−25)`, `e18 (−20)`, pushing `K = 40` prior retention past both single-change arms (`> 78%`).
+   - Whether Arm 2 (`u = 0.70`) improves two-step diagonal acquisition over Arm 1 (`u = 1.0`) without paying back prior retention via wider core overlap.
+2. **Row-60 (`K = 60`) full-split scaling (`59` prior tasks, `60` diagonal tasks):**
+   - Diagonal acquisition across tasks `41–60` (checking late-sequence writable capacity under `43%/55%` vs `57%/70%` table lock), prior-task retention across all `59` earlier tasks at `K = 60`, cohort curves (`1–10`, `11–20`, `21–30`, `31–40`, `41–50`, `51–59`), and `w ∈ {0, 1}` unowned-slot invariance (`0.00e+00` displacement from `aphase/010000`).
+
+
 
 

@@ -86,8 +86,7 @@ json.dump(c, open(p, "w"), indent=2)' "$1/adapter_config.json" "$base"
 }
 
 # Every 10 min, delete from scratch the boundary checkpoints (other than `last`) that /SAN already holds complete
-# and identical (sequential_state.pt present, nothing left to transfer). The outputs sync never deletes on /SAN,
-# so this only frees scratch: a 60-task run writes 60 boundary checkpoints of ~6.6 GB.
+# and identical (sequential_state.pt present, nothing left to transfer, or already pruned on /SAN after triangle eval).
 prune_synced_checkpoints() {  # <scratch checkpoints dir> <SAN checkpoints dir>
     local cur d n
     while sleep 600; do
@@ -96,9 +95,39 @@ prune_synced_checkpoints() {  # <scratch checkpoints dir> <SAN checkpoints dir>
             [ -d "$d" ] || continue
             n=$(basename "$d")
             [ "$n" != "$cur" ] && [ -f "$d/sequential_state.pt" ] && [ -f "$2/$n/sequential_state.pt" ] || continue
-            [ -z "$(timeout 10m rsync -a --dry-run --itemize-changes "$d/" "$2/$n/" 2>&1)" ] || continue
+            if [ ! -f "$2/$n/.pruned_after_tri" ]; then
+                [ -z "$(timeout 10m rsync -a --dry-run --itemize-changes "$d/" "$2/$n/" 2>&1)" ] || continue
+            fi
             rm -rf "$d" && echo "[$(date '+%F %T')] pruned checkpoint $n from scratch (complete on /SAN)" >&2
         done
+    done
+}
+
+# When PRUNE_NONMILESTONE_CKPTS=1 (long 60-task runs), once every EVAL_SEEDS seed has synced
+# tri/s<seed>/b<row>.json to /SAN and seq has advanced at least two boundaries past <row> (or finished),
+# delete non-milestone (<row> % 10 != 0) seq/checkpoints/<step>/pretrained_model (~6.6 GB each) on /SAN,
+# keeping sequential_state.pt, training_state/, and every 10-task milestone (050000, 100000, ..., seq_final).
+prune_evaluated_boundaries() {
+    [ "${PRUNE_NONMILESTONE_CKPTS:-0}" = 1 ] || return 0
+    local last p step ck s all_done
+    last=$(readlink "$RUNS/seq/checkpoints/last" 2>/dev/null) || return 0
+    [[ "$last" =~ ^[0-9]+$ ]] || return 0
+    for (( p = 1; p < n_seq_tasks; p++ )); do
+        (( p % 10 != 0 )) || continue
+        step=$(printf '%06d' $((p * SEQ_STEPS_PER_TASK)))
+        (( 10#$last >= 10#$step + 2 * SEQ_STEPS_PER_TASK || 10#$last == 10#$seq_final )) || break
+        ck=$RUNS/seq/checkpoints/$step
+        [ -d "$ck/pretrained_model" ] || continue
+        all_done=1
+        for s in "${EVAL_SEEDS[@]}"; do
+            [ -s "$RUNS/tri/s$s/b$p.json" ] || { all_done=0; break; }
+        done
+        [ "$all_done" = 1 ] || continue
+        touch "$ck/.pruned_after_tri" 2>/dev/null || true
+        if mv "$ck/pretrained_model" "$ck/.pretrained_model.del.$$" 2>/dev/null; then
+            rm -rf "$ck/.pretrained_model.del.$$" || true
+            echo "[$(date '+%F %T')] pruned evaluated non-milestone $ck/pretrained_model (all ${#EVAL_SEEDS[@]} seeds complete)" >&2
+        fi
     done
 }
 
@@ -245,6 +274,7 @@ triseed)
     scratch_outputs "$RUNS/tri/s$SEED"
     mkdir -p "$SCRATCH_OUT"
     for b in ${TRI_ROWS:-$(seq 1 "$n_seq_tasks")}; do
+        prune_evaluated_boundaries
         if [ -f "$SCRATCH_OUT/b$b.json" ]; then echo "== row $b seed $SEED already complete"; continue; fi
         ck=$RUNS/seq/checkpoints/$(printf '%06d' $((b * SEQ_STEPS_PER_TASK)))
         waited=0
@@ -261,6 +291,8 @@ triseed)
         run_eval "${POLICY_ARGS[@]}" --rename_map="$RENAME" "${EVAL_ARGS[@]}" --env.task_ids="[$(seq_envs "$b")]"
         echo "== row $b seed $SEED: done $(date)"
     done
+    scratch_outputs_close
+    prune_evaluated_boundaries
     ;;
 spec)
     # Per-task specialists for the task_index list TASKS (':'-separated, e.g. 0:1:2; or TASK for one), one after
